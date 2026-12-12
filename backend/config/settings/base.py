@@ -2,7 +2,7 @@
 
 Todo valor sensible o dependiente del entorno se lee de variables de entorno (Constitución:
 credenciales y claves fuera del código; `.env` no se versiona). Las cookies de sesión, CSRF y el
-proxy se configuran en la fase fundacional (T036); el almacenamiento, en T026; la caché de
+proxy se configuran en T036; el almacenamiento, en T026; la caché de
 catálogos, en T030.
 """
 
@@ -67,6 +67,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 
 ROOT_URLCONF = "config.urls"
@@ -81,16 +82,75 @@ TEMPLATES = [
     }
 ]
 
+# Rol con el que se conecta Django (research R10, R19):
+# - "aplicacion": el rol de privilegios mínimos POSTGRES_APP_USER (no es superusuario ni
+#   propietario: solo puede insertar y leer la auditoría). Lo usan las réplicas del backend.
+# - "propietario": POSTGRES_USER, dueño de las tablas. Solo para `migrate`,
+#   `preparar_rol_aplicacion` y el mantenimiento (servicio `migrador`); también en las pruebas
+#   automatizadas, que crean su propia base.
+# Sin DB_CONEXION, se usa "aplicacion" si POSTGRES_APP_USER está definido.
+POSTGRES_APP_USER = variable("POSTGRES_APP_USER", "")
+POSTGRES_APP_PASSWORD = variable("POSTGRES_APP_PASSWORD", "")
+DB_CONEXION = variable("DB_CONEXION", "aplicacion" if POSTGRES_APP_USER else "propietario")
+if DB_CONEXION not in {"aplicacion", "propietario"}:
+    raise ImproperlyConfigured("DB_CONEXION debe ser 'aplicacion' o 'propietario'.")
+if DB_CONEXION == "aplicacion" and not (POSTGRES_APP_USER and POSTGRES_APP_PASSWORD):
+    raise ImproperlyConfigured(
+        "Con DB_CONEXION=aplicacion faltan POSTGRES_APP_USER o POSTGRES_APP_PASSWORD."
+    )
+
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.postgresql",
         "NAME": variable("POSTGRES_DB", "grados_titulos"),
-        "USER": variable("POSTGRES_USER", "grados_titulos"),
-        "PASSWORD": variable("POSTGRES_PASSWORD", ""),
+        "USER": (
+            POSTGRES_APP_USER
+            if DB_CONEXION == "aplicacion"
+            else variable("POSTGRES_USER", "grados_titulos")
+        ),
+        "PASSWORD": (
+            POSTGRES_APP_PASSWORD
+            if DB_CONEXION == "aplicacion"
+            else variable("POSTGRES_PASSWORD", "")
+        ),
         "HOST": variable("POSTGRES_HOST", "localhost"),
         "PORT": variable("POSTGRES_PORT", "5432"),
+        # Conexiones persistentes con verificación antes de reutilizarlas (T174; research R19).
+        # Cada proceso de Gunicorn mantiene una sola conexión: ver el presupuesto en
+        # modulos/compartido/infraestructura/verificaciones.py.
+        "CONN_MAX_AGE": int(variable("DB_CONN_MAX_AGE", "60")),
+        "CONN_HEALTH_CHECKS": True,
     }
 }
+
+# Espera máxima, en segundos, por el bloqueo de un expediente (`SET LOCAL lock_timeout`). Lo
+# aplica el repositorio de expedientes (T043) solo en las transacciones que bloquean; al
+# superarse responde EXPEDIENTE_OCUPADO (research R19).
+DB_LOCK_TIMEOUT = int(variable("DB_LOCK_TIMEOUT", "5"))
+
+# Usuario propio con DNI y correo (data-model §1; T032).
+AUTH_USER_MODEL = "identidad.Usuario"
+
+# Sesiones (con el rol activo) en PostgreSQL, para que cualquier réplica del backend las
+# reconozca (research R3, R19). Se declara aunque sea el valor por defecto de Django.
+SESSION_ENGINE = "django.contrib.sessions.backends.db"
+
+# Cookies, CSRF y proxy (T036; Constitución, Principio III; research R3, R16). El frontend y la
+# API comparten origen detrás del proxy, así que las cookies son de primera parte: nunca
+# SameSite=None. `Secure` en todos los entornos salvo el desarrollo local por HTTP
+# (desarrollo.py). La cookie CSRF no es HttpOnly: el frontend la lee y la envía en `X-CSRFToken`.
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = "Lax"
+SESSION_COOKIE_SECURE = True
+CSRF_COOKIE_HTTPONLY = False
+CSRF_COOKIE_SAMESITE = "Lax"
+CSRF_COOKIE_SECURE = True
+# El proxy termina HTTPS y lo indica en X-Forwarded-Proto; lo fija él, nunca el cliente
+# (docker/proxy/nginx.conf). Django no usa X-Forwarded-Host: el proxy reenvía el Host original.
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+X_FRAME_OPTIONS = "DENY"
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = "same-origin"
 
 # Redis: solo caché de catálogos (Principio VI; research R11). Se configura en T030.
 REDIS_URL = variable("REDIS_URL", "redis://localhost:6379/0")
@@ -100,6 +160,8 @@ STORAGE_BACKEND = variable("STORAGE_BACKEND", "local")
 if STORAGE_BACKEND not in {"local", "s3"}:
     raise ImproperlyConfigured("STORAGE_BACKEND debe ser 'local' o 's3'.")
 DOCUMENTOS_DIR = variable("DOCUMENTOS_DIR", str(BASE_DIR / "media"))
+# Tamaño máximo de un documento en MB (research R9; configurable).
+DOCUMENTO_TAMANO_MAXIMO_MB = int(variable("DOCUMENTO_TAMANO_MAXIMO_MB", "10"))
 S3_BUCKET = variable("S3_BUCKET", "")
 S3_ENDPOINT_URL = variable("S3_ENDPOINT_URL", "")
 S3_REGION = variable("S3_REGION", "")
@@ -121,6 +183,19 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    # Formatos Problema y ProblemaValidacion de contracts/api-sistema.yaml (T028).
+    "EXCEPTION_HANDLER": "modulos.compartido.api.excepciones.manejar_excepcion",
+    # Solo sesión de Django (research R3): sin autenticación básica ni tokens.
+    "DEFAULT_AUTHENTICATION_CLASSES": [
+        "rest_framework.authentication.SessionAuthentication",
+    ],
+    # Toda ruta exige sesión y rol activo vigente salvo las que lo declaran (T035).
+    "DEFAULT_PERMISSION_CLASSES": ["modulos.identidad.api.permisos.PermisoRolActivo"],
+    "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
+    "DEFAULT_PARSER_CLASSES": [
+        "rest_framework.parsers.JSONParser",
+        "rest_framework.parsers.MultiPartParser",
+    ],
 }
 
 SPECTACULAR_SETTINGS = {

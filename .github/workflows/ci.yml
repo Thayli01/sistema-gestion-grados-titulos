@@ -60,6 +60,18 @@ jobs:
         run: pytest --cov=modulos --cov=config --cov-report=term
       - name: Migraciones pendientes
         run: python manage.py makemigrations --check --dry-run
+      # Secuencia de despliegue en una base vacía (research R10, R19): lo que hace el servicio
+      # migrador con el rol propietario y, después, la comprobación con la que una réplica se
+      # niega a arrancar (config/gunicorn.conf.py, on_starting) usando el rol de la aplicación.
+      - name: Instalación limpia (migrador, rol de la aplicación y arranque de una réplica)
+        env:
+          POSTGRES_APP_USER: grados_titulos_app
+          POSTGRES_APP_PASSWORD: clave-app-ci
+        run: |
+          DB_CONEXION=aplicacion python -m modulos.compartido.infraestructura.arranque && exit 1 || true
+          DB_CONEXION=propietario python manage.py migrate --noinput
+          DB_CONEXION=propietario python manage.py preparar_rol_aplicacion
+          DB_CONEXION=aplicacion python -m modulos.compartido.infraestructura.arranque
 
   frontend:
     name: Frontend (eslint, tsc, vitest)
@@ -95,4 +107,6 @@ jobs:
         run: |
           cp .env.example .env
           sed -i 's/^POSTGRES_PASSWORD=$/POSTGRES_PASSWORD=clave-ci/' .env
+          sed -i 's/^POSTGRES_APP_PASSWORD=$/POSTGRES_APP_PASSWORD=clave-app-ci/' .env
           docker compose config --quiet
+          docker compose --profile mantenimiento config --quiet

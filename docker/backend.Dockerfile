@@ -33,6 +33,8 @@ USER aplicacion
 
 EXPOSE 8000
 # Solo inicia Gunicorn. Las migraciones nunca se ejecutan al arrancar: son un paso aparte
-# (docker compose run --rm backend python manage.py migrate), para que varias réplicas no
-# migren a la vez (research R19). Procesos y tiempos de espera: config/gunicorn.conf.py.
+# (docker compose run --rm migrador, con el rol propietario), para que varias réplicas no
+# migren a la vez (research R19). Antes de servir, Gunicorn comprueba el rol de la base y las
+# migraciones pendientes, y termina si no están listos. Procesos, tiempos de espera y esa
+# comprobación: config/gunicorn.conf.py.
 CMD ["gunicorn", "--config", "config/gunicorn.conf.py", "config.wsgi:application"]

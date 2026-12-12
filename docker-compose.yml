@@ -5,8 +5,11 @@
 # Escalamiento horizontal (research R19): backend se ejecuta con BACKEND_REPLICAS réplicas, o con
 #   docker compose up -d --scale backend=N
 # Nginx (proxy) las descubre por DNS y reparte la carga. Las migraciones nunca se ejecutan al
-# arrancar; se aplican una sola vez, antes de iniciar o escalar:
-#   docker compose run --rm backend python manage.py migrate
+# arrancar; se aplican una sola vez, antes de iniciar o escalar, junto con los privilegios del
+# rol de la aplicación (servicio migrador, perfil "mantenimiento"):
+#   docker compose run --rm migrador
+# Sin ese paso las réplicas no arrancan: Gunicorn comprueba antes el rol y las migraciones
+# (config/gunicorn.conf.py, on_starting) y termina si no están listos.
 # programador y restaurador tienen una sola instancia y nunca se escalan.
 name: grados-titulos
 
@@ -20,7 +23,7 @@ x-backend: &backend-base
   env_file:
     - path: .env
       required: false
-  environment:
+  environment: &backend-entorno
     POSTGRES_HOST: postgres
     POSTGRES_PORT: "5432"
     REDIS_URL: redis://redis:6379/0
@@ -61,6 +64,12 @@ services:
 
   backend:
     <<: *backend-base
+    # Las réplicas se conectan con el rol de privilegios mínimos (POSTGRES_APP_USER) y nunca
+    # reciben la clave del propietario: no pueden alterar ni vaciar la auditoría (research R10).
+    environment:
+      <<: *backend-entorno
+      DB_CONEXION: aplicacion
+      POSTGRES_PASSWORD: ""
     # Sin puertos publicados ni container_name, para poder escalar (research R19).
     deploy:
       replicas: ${BACKEND_REPLICAS:-1}
@@ -111,6 +120,20 @@ services:
       timeout: 3s
       retries: 10
     restart: unless-stopped
+
+  # Migraciones y rol de la aplicación, una sola vez y antes de iniciar o escalar (research R19):
+  #   docker compose run --rm migrador
+  # Es el único servicio con la clave del propietario de las tablas (POSTGRES_USER).
+  migrador:
+    <<: *backend-base
+    profiles: ["mantenimiento"]
+    command: ["sh", "-c", "python manage.py migrate && python manage.py preparar_rol_aplicacion"]
+    environment:
+      <<: *backend-entorno
+      DB_CONEXION: propietario
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   # Restauración de un solo uso (research R16). Se ejecuta solo a mano, con backend detenido:
   #   docker compose --profile restauracion run --rm restaurador python manage.py restaurar ...

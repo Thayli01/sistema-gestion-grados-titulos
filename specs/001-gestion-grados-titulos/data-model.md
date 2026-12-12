@@ -79,7 +79,7 @@ cada facultad" del Art. 14 (spec, aspecto 12).
 |-------|------|--------|
 | id | PK | |
 | procedimiento | enumeración | BACHILLER, TITULACION_TESIS (research R18) |
-| subproceso | enumeración ? | solo en TITULACION_TESIS: PROYECTO, EJECUCION, SUSTENTACION, TRAMITE_TITULO |
+| subproceso | enumeración ? | solo en TITULACION_TESIS: PROYECTO, EJECUCION, SUSTENTACION, TRAMITE_TITULO. **Pendiente** (vocabulario extensible, research R2): no se ha decidido si estos valores deben pasar a ser tipos inscritos por cada procedimiento. Mientras tanto se implementa como lista validada por Django, sin restricción de valores en la base (T029) |
 | codigo | texto | p. ej. `BAC_RECIBO_PAGO` |
 | descripcion | texto | |
 | articulo | texto | p. ej. "Art. 10 b)" |
@@ -569,8 +569,12 @@ llamada de atención ni la sanción del Art. 27.
 
 ### RegistroAuditoria [auditoria]
 `RegistroAuditoria(id, fecha_hora, usuario_id ?, rol_activo, accion, entidad, entidad_id,
-expediente_id ?, resumen JSON)`. Solo inserción; un trigger de PostgreSQL impide UPDATE y
-DELETE (research R10). `usuario_id` y `expediente_id` son identificadores **sin restricción de
+expediente_id ?, resumen JSON)`. Clave primaria `(id, fecha_hora)`: la tabla está particionada
+por año de `fecha_hora` (con una partición por defecto), y PostgreSQL exige que la clave incluya la
+columna de partición; el modelo la declara igual (`CompositePrimaryKey`) y no la gestiona Django
+(`managed = False`). `id` (UUID aleatorio) identifica el registro por sí solo. Solo inserción, con
+dos capas (research R10): el rol de la aplicación solo tiene SELECT e INSERT, y los triggers de
+PostgreSQL impiden UPDATE, DELETE y TRUNCATE en la tabla y en cada partición. `usuario_id` y `expediente_id` son identificadores **sin restricción de
 integridad referencial** en la base, para que un registro conservado se pueda reincorporar
 aunque la entidad no exista en una base restaurada (research R16, "Conservación de la auditoría
 al restaurar"); la aplicación valida la referencia al insertar. Una restauración no elimina ni

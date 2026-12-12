@@ -5,9 +5,11 @@ ENTORNO=desarrollo (research R15). Cada módulo agrega aquí sus rutas en su pro
 """
 
 from django.conf import settings
-from django.urls import include, path
+from django.urls import URLPattern, URLResolver, include, path
 
-urlpatterns_api_v1: list = []
+urlpatterns_api_v1: list[URLPattern | URLResolver] = [
+    path("", include("modulos.identidad.api.urls")),
+]
 
 urlpatterns = [
     path("api/v1/", include((urlpatterns_api_v1, "api"), namespace="v1")),

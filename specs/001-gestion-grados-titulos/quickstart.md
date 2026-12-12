@@ -21,15 +21,20 @@ implementación: los comandos indicados existirán cuando se ejecuten las tareas
 cp .env.example .env                 # completar las claves; .env no se versiona
 docker compose build
 docker compose up -d postgres redis
-docker compose run --rm backend python manage.py migrate   # una sola vez, aparte del arranque (research R19)
+docker compose run --rm migrador     # migraciones y rol de la aplicación, una sola vez (research R10, R19)
 docker compose up -d                 # proxy, frontend, backend, programador, mock-servicios, postgres, redis
 docker compose exec backend python manage.py cargar_demo   # datos ficticios (Principio X)
 ```
 
 Resultado esperado: `http://localhost:8080` muestra el inicio de sesión. `docker compose ps`
 muestra los siete servicios en estado `running`/`healthy`. Las migraciones nunca se ejecutan al
-arrancar un contenedor: tras cada actualización se repite el paso `run --rm ... migrate` antes
-de `up`.
+arrancar un contenedor: tras cada actualización se repite `docker compose run --rm migrador`
+antes de `up`. En `.env` se completan dos claves de PostgreSQL distintas: `POSTGRES_PASSWORD`
+(propietario, solo la recibe `migrador`) y `POSTGRES_APP_PASSWORD` (rol de la aplicación, con el
+que se conectan las réplicas). Si se omite el paso del `migrador`, las réplicas no arrancan:
+antes de crear sus procesos, Gunicorn comprueba que se conectan con el rol de la aplicación (no
+superusuario ni propietario) y que no hay migraciones pendientes; si no, termina con el mensaje
+"Ejecute primero: docker compose run --rm migrador" y la réplica nunca queda `healthy`.
 
 ## Usuarios de demostración
 
@@ -44,10 +49,15 @@ Backend (la imagen incluye las herramientas de desarrollo cuando `BACKEND_DESARR
 `.env`):
 
 ```bash
-docker compose exec backend pytest                     # unitarias, integración y contrato
-docker compose exec backend pytest tests/unit          # reglas de dominio, sin base de datos
-docker compose exec backend ruff check . && docker compose exec backend mypy
+docker compose run --rm migrador pytest               # unitarias, integración y contrato
+docker compose run --rm migrador pytest tests/unit    # reglas de dominio, sin base de datos
+docker compose run --rm migrador sh -c "ruff check . && mypy"
 ```
+
+Las pruebas usan el servicio `migrador` porque crean su propia base de pruebas
+(`test_grados_titulos`) y algunas comprueban los privilegios con roles temporales: eso exige el
+rol propietario. Las réplicas del backend (`exec backend`) usan el rol de la aplicación y no
+pueden crear bases. La base de desarrollo no se toca.
 
 Frontend: el contenedor `frontend` solo contiene Nginx con los archivos compilados y no tiene
 Node.js, así que `docker compose exec frontend npm ...` no funciona. Las pruebas se ejecutan en el

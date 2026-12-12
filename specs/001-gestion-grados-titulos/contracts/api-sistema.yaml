@@ -8,7 +8,9 @@ info:
     Todas las rutas, salvo /auth/login, /salud y /salud/proceso, exigen sesión. Cada acción se autoriza con el
     rol activo de la sesión y el ámbito del expediente; un acceso denegado responde 403
     y queda en la auditoría.
-    Errores: formato ProblemaValidacion (400) o Problema (401, 403, 404, 409).
+    Errores: formato ProblemaValidacion (400) o Problema (401, 403, 404, 409, 503).
+    503: un servicio externo o el almacenamiento de documentos no respondió; no se guarda nada
+    y la acción puede reintentarse (respuesta ServicioNoDisponible).
     Concurrencia (research R19): las acciones que cambian el estado de un expediente o
     subproceso se serializan con un bloqueo de fila; si la espera supera el límite
     configurado, la API responde 409 con código EXPEDIENTE_OCUPADO, no guarda nada y la
@@ -223,6 +225,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ProblemaValidacion" }
           description: Formato, tamaño o datos inválidos
+        "503": { $ref: "#/components/responses/ServicioNoDisponible" }
   /documentos/{id}/archivo:
     get:
       tags: [Expedientes]
@@ -237,6 +240,7 @@ paths:
             image/jpeg: {}
             image/png: {}
         "403": { $ref: "#/components/responses/Prohibido" }
+        "503": { $ref: "#/components/responses/ServicioNoDisponible" }
   /documentos/{id}/reintentar-verificacion:
     post:
       tags: [Expedientes]
@@ -744,6 +748,7 @@ paths:
               schema: { $ref: "#/components/schemas/ExpedienteDetalle" }
         "403": { $ref: "#/components/responses/Prohibido" }
         "409": { $ref: "#/components/responses/TransicionNoPermitida" }
+        "503": { $ref: "#/components/responses/ServicioNoDisponible" }
 
   /notificaciones:
     get:
@@ -895,6 +900,20 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Problema" }
 
+    ServicioNoDisponible:
+      description: |
+        Un servicio externo o el almacenamiento de documentos no respondió (Constitución,
+        Principio IV; research R9, R12). No se guarda nada y el expediente no se pierde; la acción
+        puede reintentarse. El mensaje no incluye detalles técnicos (direcciones, buckets ni
+        errores del proveedor). Códigos: SERVICIO_EXTERNO_NO_DISPONIBLE,
+        ALMACENAMIENTO_NO_DISPONIBLE, ALMACENAMIENTO_ACCESO_DENEGADO.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Problema" }
+          example:
+            codigo: ALMACENAMIENTO_NO_DISPONIBLE
+            mensaje: El almacenamiento de documentos no está disponible. Intente nuevamente más tarde.
+
   schemas:
     Procedimiento:
       type: string
@@ -962,7 +981,12 @@ components:
         asignaciones:
           type: array
           items: { $ref: "#/components/schemas/AsignacionRol" }
-        rol_activo: { $ref: "#/components/schemas/AsignacionRol" }
+        rol_activo:
+          description: |
+            Asignación con la que actúa la sesión. Con una sola asignación vigente se fija al
+            iniciar sesión; con varias es nulo hasta elegirla en PUT /auth/rol-activo, y toda
+            ruta que exige rol activo responde 403 ROL_ACTIVO_REQUERIDO mientras tanto.
+          oneOf: [ { $ref: "#/components/schemas/AsignacionRol" }, { type: "null" } ]
     ExpedienteResumen:
       type: object
       properties:
@@ -1179,7 +1203,7 @@ components:
       type: object
       required: [codigo, mensaje]
       properties:
-        codigo: { type: string, examples: [TRANSICION_NO_PERMITIDA, MAXIMO_RONDAS_OBSERVACION, SUBPROCESO_REQUERIDO, SOLICITUD_CAMBIO_REQUERIDA, MANEJADOR_NO_REGISTRADO, VERIFICADOR_NO_REGISTRADO, PROCEDIMIENTO_NO_REGISTRADO, TIPO_NO_REGISTRADO, EXPEDIENTE_OCUPADO] }
+        codigo: { type: string, examples: [TRANSICION_NO_PERMITIDA, MAXIMO_RONDAS_OBSERVACION, SUBPROCESO_REQUERIDO, SOLICITUD_CAMBIO_REQUERIDA, MANEJADOR_NO_REGISTRADO, VERIFICADOR_NO_REGISTRADO, PROCEDIMIENTO_NO_REGISTRADO, TIPO_NO_REGISTRADO, EXPEDIENTE_OCUPADO, ARCHIVO_FORMATO_NO_PERMITIDO, ARCHIVO_DEMASIADO_GRANDE, SERVICIO_EXTERNO_NO_DISPONIBLE, ALMACENAMIENTO_NO_DISPONIBLE, ALMACENAMIENTO_ACCESO_DENEGADO, NO_AUTENTICADO, CREDENCIALES_INVALIDAS, ACCESO_DENEGADO, ROL_ACTIVO_REQUERIDO, ROL_NO_ASIGNADO] }
         mensaje: { type: string, description: Mensaje claro para el usuario (FR-032) }
     EstadoPreparacion:
       type: object

@@ -30,3 +30,23 @@ timeout = _entero("GUNICORN_TIMEOUT", 30)
 graceful_timeout = _entero("GUNICORN_GRACEFUL_TIMEOUT", 20)
 errorlog = "-"
 accesslog = None
+
+
+def on_starting(server: object) -> None:
+    """Antes de crear los procesos: la réplica no sirve si el rol de la aplicación o las
+    migraciones no están listos (research R10, R19; modulos/compartido/infraestructura/arranque.py).
+    No migra: las migraciones siguen siendo un paso aparte (`docker compose run --rm migrador`).
+    """
+    import django
+    from django.db import connections
+
+    os.environ.setdefault(
+        "DJANGO_SETTINGS_MODULE", f"config.settings.{os.environ.get('ENTORNO', 'produccion')}"
+    )
+    django.setup()
+    from modulos.compartido.infraestructura.arranque import problemas_de_arranque
+
+    problemas = problemas_de_arranque()
+    connections.close_all()  # ninguna conexión del proceso maestro pasa a los procesos hijos
+    if problemas:
+        raise SystemExit("La réplica no arranca: " + " ".join(problemas))

@@ -261,7 +261,23 @@ servicios simulados) siguen definidos aquí y no en la Constitución.
 ## R10. Auditoría (incorporada: Constitución 1.1.0, Principio III; conservación pendiente)
 
 - **Decision**: tabla `RegistroAuditoria` de solo inserción. Una función disparadora (trigger) de
-  PostgreSQL, creada en una migración, impide `UPDATE` y `DELETE` sobre ella. Se auditan: inicio y
+  PostgreSQL, creada en una migración, impide `UPDATE` y `DELETE` sobre ella.
+  - **Protección** (decisión del 2026-12-12, al cerrar F2): dos capas. (1) **Privilegios**: las
+    réplicas del backend se conectan con un rol de privilegios mínimos (`POSTGRES_APP_USER`), que
+    no es superusuario ni propietario y solo tiene `SELECT` e `INSERT` sobre la auditoría (ningún
+    privilegio sobre sus particiones ni `TRUNCATE` en ninguna tabla). Sin ser propietario no
+    puede desactivar los triggers, cambiar `session_replication_role` ni borrar la tabla. El rol
+    propietario (`POSTGRES_USER`) solo lo recibe el servicio `migrador`, que aplica las
+    migraciones y los privilegios (`preparar_rol_aplicacion`). (2) **Triggers**: `UPDATE`,
+    `DELETE` y `TRUNCATE` fallan en la tabla y en **cada partición** (un trigger de `TRUNCATE`
+    en la tabla particionada no protege una partición vaciada directamente), también para el
+    propietario. Un superusuario de PostgreSQL siempre puede saltarse ambas capas: su clave
+    nunca está en los contenedores de la aplicación.
+  - **Particiones anuales**: `auditoria_crear_particion_anual(año)` crea la partición del año con
+    su trigger contra `TRUNCATE`. Debe crearse antes de que llegue el primer registro de ese año;
+    si la partición por defecto ya tiene filas de ese rango, PostgreSQL no la crea, y nunca se
+    mueven ni borran registros para lograrlo. Su creación periódica queda para el mantenimiento,
+    junto con la retención (pendiente). Se auditan: inicio y
   cierre de sesión, intentos de acceso denegado, cambio de rol activo, toda transición de etapa,
   registro de recepción física, carga y descarga de documentos, registro de observaciones,
   dictámenes, calificaciones y decisiones, y cambios en catálogos, usuarios y roles. Cada registro
@@ -758,7 +774,11 @@ PostgreSQL, Redis y el almacenamiento de documentos.
      - **Valor en Compose**: `POSTGRES_MAX_CONNECTIONS` se pasa a PostgreSQL como
        `-c max_connections`.
   8. **Migraciones**: se ejecutan **una sola vez**, como paso independiente y antes de iniciar
-     o escalar las réplicas (`docker compose run --rm backend python manage.py migrate`). Nunca
+     o escalar las réplicas (`docker compose run --rm migrador`, que además aplica los
+     privilegios del rol de la aplicación; R10). Una réplica nunca arranca antes de ese paso:
+     Gunicorn (`on_starting`) comprueba, sin migrar, que la conexión usa el rol de la aplicación y
+     que no hay migraciones pendientes, y si no termina. La integración continua ejecuta la misma
+     secuencia sobre una base vacía. Nunca
      se ejecutan al arrancar el contenedor: la imagen solo inicia Gunicorn. Así se evita que
      varias réplicas migren a la vez. Una migración que no sea compatible con la versión
      anterior exige detener las réplicas antes de aplicarla.
