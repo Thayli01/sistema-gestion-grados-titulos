@@ -194,7 +194,7 @@ servicios simulados) siguen definidos aquí y no en la Constitución.
   - **Prueba obligatoria** (R13): tras ejecutar la tarea sobre expedientes vencidos, los estados
     de etapas, subprocesos y expedientes son idénticos a los de antes.
   En Docker Compose lo ejecuta cada hora el servicio `programador` (misma imagen del backend, bucle
-  simple de shell). El mismo servicio ejecuta el comando `respaldar` con su propia frecuencia
+  simple de shell que ejecuta las tareas inscritas una tras otra, nunca dos a la vez). El mismo servicio ejecuta el comando `respaldar` con su propia frecuencia
   (R16).
   - **Infraestructura común de tareas** (decisión del 2026-12-11): el modelo `EjecucionTarea`, el
     bloqueo consultivo por tarea, el bucle del `programador` (que ejecuta cada comando inscrito
@@ -226,6 +226,9 @@ servicios simulados) siguen definidos aquí y no en la Constitución.
   elegidos por variable de entorno:
   - **Sistema de archivos** (`STORAGE_BACKEND=local`): volumen de Docker. Es el predeterminado en
     desarrollo local y sirve también en un despliegue con disco persistente (opción A de R16).
+  - **Con más de un servidor** (research R19): `STORAGE_BACKEND=s3` es obligatorio, porque un
+    volumen local no se comparte entre equipos. En un solo servidor, las réplicas del backend
+    comparten el volumen local.
   - **Servicio de objetos compatible con S3** (`STORAGE_BACKEND=s3`): bucket privado de cualquier
     proveedor compatible (por ejemplo, Cloudflare R2 en la opción B de R16). Se implementa con la
     API de almacenamiento de Django (`STORAGES`) y `django-storages`, que es una librería de
@@ -511,6 +514,8 @@ pruebas en ambos casos.
     servicio nuevo (se descartan `rclone`, la CLI de AWS y servicios de respaldo gestionados,
     porque añadirían una herramienta más sin necesidad).
 - **Tareas periódicas**: el servicio `programador` de Compose (R7), sin cambios.
+- **Escalamiento horizontal**: el backend puede ejecutarse con varias réplicas en la misma VM
+  detrás de Nginx; reglas, verificación y limitaciones en R19.
 - **Sesión, cookies y CSRF**: el proxy inverso sirve el frontend en `/` y la API en `/api/` bajo
   **el mismo origen**, así que la cookie de sesión es de primera parte y funciona con
   `SameSite=Lax`. Se requiere HTTPS (certificado gratuito de Let's Encrypt gestionado por el
@@ -642,11 +647,208 @@ pruebas en ambos casos.
   referencia más usada en el sector público.
 - **Alternatives considered**: sin criterio (no es verificable).
 
+## R19. Escalamiento horizontal del monolito modular (decisión del 2026-12-12; spec FR-033, SC-009)
+
+**Contexto.** El docente pidió considerar el escalamiento horizontal. Se conserva el monolito
+modular (Principio I): no se divide en microservicios. Escalar horizontalmente significa
+ejecutar **varias réplicas idénticas del mismo backend** detrás del proxy, compartiendo
+PostgreSQL, Redis y el almacenamiento de documentos.
+
+- **Decision**:
+  1. **Alcance**: se demuestra en **un solo servidor** con Docker Compose
+     (`docker compose up --scale backend=N`, o `BACKEND_REPLICAS=N`). El paso a varios servidores
+     solo se documenta (ver "Evolución"); no se implementa en esta fase.
+  2. **Réplicas sin estado propio**: ninguna réplica guarda en su memoria ni en su disco algo que
+     otra necesite.
+     - Las sesiones y el rol activo se guardan en PostgreSQL (`SESSION_ENGINE` de base de datos,
+       declarado explícitamente; R3). Todas las réplicas comparten `SECRET_KEY`.
+     - Los documentos se guardan en el almacenamiento compartido (R9): el volumen `documentos`
+       en un solo servidor.
+     - Redis solo guarda la caché de catálogos (R11).
+     - La fecha fijada de desarrollo (`fijar_fecha`) se guarda en la base de datos, no en un
+       archivo ni en memoria, para que todas las réplicas y el `programador` usen la misma.
+     - No hay caché en memoria de proceso para datos de negocio. El registro de extensiones de
+       R2 se construye igual en cada réplica al arrancar, porque es código.
+  3. **Reparto de carga en Nginx** (R16):
+     - **Lista de réplicas**: un bloque `upstream` con memoria compartida (`zone`),
+       `server backend:8000 resolve` y `resolver 127.0.0.11 valid=10s`, el DNS interno de
+       Docker. Así Nginx descubre las réplicas que se agregan o se quitan sin reiniciarse.
+       Nginx 1.28 lo admite sin módulos adicionales.
+     - **Reparto**: rotación (`round-robin`, el valor por defecto). No se fija al usuario en una
+       réplica: con sesiones en la base no hace falta.
+     - **Réplicas caídas**: se usa detección pasiva (`max_fails` y `fail_timeout`). Una réplica
+       que no responde deja de recibir tráfico por un tiempo.
+     - **Reintentos conservadores**: `proxy_next_upstream error timeout http_502 http_503` con
+       `proxy_next_upstream_tries 2`. Nginx no reintenta un `POST`, `PUT` o `PATCH` que ya llegó
+       a una réplica (no se usa `non_idempotent`), para no registrar dos veces una decisión. Solo
+       los reintenta si la conexión falló antes de enviarlos.
+     - **Registro del proxy**: el formato `sin_ip` (R10) puede incluir la dirección interna de
+       la réplica que atendió (`$upstream_addr`), para verificar el reparto. Nunca incluye la IP
+       del cliente.
+  4. **Concurrencia en transiciones y decisiones**:
+     - **Bloqueo de fila**: todo caso de uso que cambie el estado de un expediente o de un
+       subproceso se ejecuta en una transacción. Antes de leer el estado bloquea la fila con
+       `SELECT … FOR UPDATE`, siempre primero el `Expediente` y después el `Subproceso`. El orden
+       fijo evita interbloqueos.
+       - **Casos de uso afectados**: transiciones, decisiones, observaciones, envío, recepción
+         física, apertura y conclusión de subprocesos y los casos de uso de cada procedimiento.
+       - **Segunda solicitud simultánea**: espera a la primera y vuelve a validar sobre el
+         estado ya actualizado. Si la transición ya no está permitida, responde 409
+         `TRANSICION_NO_PERMITIDA`.
+     - **Límite de espera**: lo fija `DB_LOCK_TIMEOUT` (`lock_timeout` de PostgreSQL, 5 s por
+       defecto). Si se supera, la API responde 409 `EXPEDIENTE_OCUPADO`, no guarda nada y el
+       usuario puede reintentar.
+     - **El dominio no conoce el bloqueo**: el puerto del repositorio ofrece "obtener para
+       modificar", y el adaptador del ORM usa `select_for_update()` (R2).
+     - **Restricciones de integridad, la última barrera** aunque falle el bloqueo:
+       - unicidad de `Expediente.codigo`, de `ContadorExpediente (procedimiento, anio)` y de
+         `RecepcionFisica (numero_expediente_oficial, anio)`, con `anio` guardado en la hora
+         de Lima;
+       - `Decision (etapa, tipo, documento)` único: el doble envío de la misma decisión no se
+         registra dos veces; un mismo documento sí puede respaldar decisiones de etapas o
+         subprocesos distintos, porque eso depende de aspectos normativos pendientes;
+       - `SolicitudCambio.decision` único;
+       - las unicidades parciales de `Subproceso` ya definidas;
+       - las de `Calificacion`, `AlertaPlazo` y `Notificacion` (data-model §3, §4, §6).
+     No se agrega ninguna restricción que dependa de una regla normativa no validada; por
+     ejemplo, no se limita cuántos expedientes en curso puede tener un estudiante.
+  5. **Numeración de expedientes** (`BAC-AAAA-NNNNNN`, `TIT-AAAA-NNNNNN`):
+     - **Tabla contador**: `ContadorExpediente (procedimiento, anio, ultimo)`, con una fila por
+       procedimiento y año.
+     - **Asignación**: por el puerto `GeneradorCodigoExpediente` de `expedientes`, al crear el
+       expediente y en la misma transacción:
+       1. inserta la fila del año si no existe (`INSERT … ON CONFLICT DO NOTHING`);
+       2. la bloquea con `SELECT … FOR UPDATE`;
+       3. incrementa `ultimo` y compone el código.
+     - **Garantías**: dos solicitudes simultáneas nunca obtienen el mismo número. Si la
+       transacción se deshace, el número no se consume.
+     - **Año**: lo da el puerto `Reloj` (America/Lima). La numeración reinicia en `000001` cada
+       año y para cada procedimiento.
+     - **Respaldo**: la unicidad de `Expediente.codigo` en la base sigue como última barrera.
+  6. **Comprobaciones de salud** (`contracts/api-sistema.yaml`):
+     - **`GET /api/v1/salud`**: preparación para recibir solicitudes. Comprueba PostgreSQL con
+       una consulta mínima y responde 200 `LISTO` o 503 `NO_LISTO`. Redis no se comprueba,
+       porque el sistema funciona sin él (R11).
+     - **`GET /api/v1/salud/proceso`**: disponibilidad del proceso. Responde 200 si Gunicorn
+       atiende, sin consultar dependencias.
+     - **Acceso**: ninguna exige sesión ni se audita.
+     - **Datos expuestos**: ninguna devuelve versiones, nombres de servidores, réplicas,
+       mensajes de error ni datos de la base.
+     - **Uso**: el `healthcheck` del servicio `backend` en Compose consulta `/salud` con Python
+       (`urllib.request`), porque la imagen no incluye `curl` ni `wget`. En un
+       orquestador, `/salud/proceso` sería la sonda de vida y `/salud` la de preparación.
+  7. **Conexiones a PostgreSQL**:
+     - **Conexiones persistentes**: `CONN_MAX_AGE` (`DB_CONN_MAX_AGE`, 60 s por defecto; 0 en
+       pruebas) y `CONN_HEALTH_CHECKS = True`, configurables por variables de entorno. No se
+       incorpora PgBouncer.
+     - **Gunicorn**: procesos síncronos, cada uno con una conexión. `mock-servicios` usa la misma
+       imagen con `MOCK_SERVICIOS_WORKERS` procesos (2 por defecto). `GUNICORN_WORKERS` (3 por
+       defecto) y `GUNICORN_TIMEOUT` se leen de variables de entorno en
+       `backend/config/gunicorn.conf.py`.
+     - **Presupuesto de conexiones** (debe cumplirse):
+       `BACKEND_REPLICAS × GUNICORN_WORKERS + MOCK_SERVICIOS_WORKERS + 2 (programador) + 5 (mantenimiento) ≤ POSTGRES_MAX_CONNECTIONS − 3 (reservadas al superusuario)`.
+       - **Ejemplo**: 3 × 3 + 2 + 2 + 5 = 18, frente a 97 disponibles con el valor por defecto
+         de 100.
+       - **Programador**: 2 conexiones como máximo, porque su bucle ejecuta las tareas una tras
+         otra (R7) y la que más usa es `respaldar` (Django y `pg_dump`).
+       - **Restaurador**: no suma, porque solo se ejecuta con el resto detenido (R16).
+     - **Verificación**: un chequeo del sistema de Django (`manage.py check`) advierte si
+       `BACKEND_REPLICAS × GUNICORN_WORKERS` y las reservas superan el presupuesto. La prueba de
+       escalamiento mide `pg_stat_activity` con carga.
+     - **Valor en Compose**: `POSTGRES_MAX_CONNECTIONS` se pasa a PostgreSQL como
+       `-c max_connections`.
+  8. **Migraciones**: se ejecutan **una sola vez**, como paso independiente y antes de iniciar
+     o escalar las réplicas (`docker compose run --rm backend python manage.py migrate`). Nunca
+     se ejecutan al arrancar el contenedor: la imagen solo inicia Gunicorn. Así se evita que
+     varias réplicas migren a la vez. Una migración que no sea compatible con la versión
+     anterior exige detener las réplicas antes de aplicarla.
+  9. **Tareas periódicas**: el `programador` tiene **una sola réplica** y nunca se escala. Las
+     réplicas de `backend` no ejecutan tareas. Aun así, el bloqueo consultivo y las unicidades
+     de R7 impiden duplicar `revisar_plazos` si se ejecutara desde varias réplicas o desde dos
+     `programador`. La limpieza de sesiones caducadas (`clearsessions`, nativo de Django) se
+     inscribe en el `programador` una vez al día. Es idempotente y no se registra en
+     `EjecucionTarea`.
+  10. **Documentos con varios servidores**: en un servidor basta el volumen compartido
+      `documentos` (`STORAGE_BACKEND=local`). Si se despliega en **más de un servidor**,
+      `STORAGE_BACKEND=s3` es **obligatorio** (R9): un volumen local no se comparte entre
+      equipos.
+  11. **Apagado ordenado**: al detener una réplica, Gunicorn termina las solicitudes en curso
+      (`graceful_timeout`), y Compose espera con `stop_grace_period`. Las demás réplicas siguen
+      atendiendo.
+
+- **Verificación** (prueba de escalamiento con Compose y 3 réplicas):
+  - una sesión autenticada y su rol activo se mantienen al pasar a réplicas que no atendieron
+    el inicio de sesión;
+  - un documento cargado a través de una réplica se descarga desde otra con el mismo SHA-256;
+  - la caída de una réplica no interrumpe el servicio mientras queden otras;
+  - las migraciones se ejecutan una sola vez, aparte del arranque;
+  - `revisar_plazos` ejecutado a la vez desde dos réplicas no duplica alertas ni
+    notificaciones;
+  - las conexiones abiertas a PostgreSQL no superan el presupuesto.
+
+- **Limitaciones de escalar en una sola VM** (opción A de R16: 2 OCPU y 12 GB de memoria
+  publicados en 2026):
+  - **CPU**: las réplicas comparten los mismos 2 núcleos. Más réplicas que núcleos no aumentan
+    el rendimiento; solo reparten el tiempo de CPU. Escalar da sobre todo **tolerancia a la caída
+    de un proceso** y demuestra el diseño, no más capacidad que subir `GUNICORN_WORKERS`.
+  - **Memoria**: cada proceso de Gunicorn ocupa del orden de 100–150 MB (a medir en la prueba).
+    Con PostgreSQL, Redis, Nginx, `mock-servicios` y `programador` en la misma VM, la memoria
+    limita el total de procesos.
+  - **Conexiones a PostgreSQL**: crecen con réplicas × procesos y comparten el límite
+    `max_connections`; superarlo produce errores de conexión, no lentitud.
+  - **Puntos únicos de fallo**: la VM, PostgreSQL, Redis (si se cae, el sistema lee de
+    PostgreSQL), Nginx y el volumen de documentos. Si cae la VM, cae todo.
+  - **Bloqueos consultivos**: son de sesión de PostgreSQL. Con PgBouncer en modo transacción
+    habría que revisarlos; por eso no se incorpora.
+  - **Meta del plan**: 200 usuarios concurrentes con el 95 % de las consultas por debajo de 1 s.
+    Se estima alcanzable con pocas réplicas; se comprueba en la prueba de escalamiento.
+
+- **Evolución hacia varios servidores y la orquestación** (solo documentada, no adoptada):
+
+  | Pieza actual | Kubernetes | Docker Swarm |
+  |---|---|---|
+  | `backend` con réplicas | Deployment; sondas con `/salud/proceso` y `/salud` | Servicio con `deploy.replicas` |
+  | `proxy` Nginx | Ingress (por ejemplo, NGINX Ingress) | Malla de enrutamiento o Nginx como servicio |
+  | `programador` | CronJob con `concurrencyPolicy: Forbid`, más el bloqueo de PostgreSQL | Servicio con una réplica |
+  | Migraciones | Job previo al despliegue | Tarea de una réplica antes de actualizar |
+  | `restaurador` | Job manual | Tarea manual |
+  | Volumen `documentos` | `STORAGE_BACKEND=s3` (obligatorio) | `STORAGE_BACKEND=s3` (obligatorio) |
+  | PostgreSQL y Redis | Servicio gestionado o StatefulSet | Servicio fijo a un nodo con volumen |
+  | `.env` | Secrets y ConfigMaps | Secrets y configs de Swarm |
+
+  Adoptar Kubernetes o Swarm sería incorporar una tecnología fuera del Principio II y cambiar
+  el Principio VII ("Docker Compose reproducible"). Requeriría una enmienda de la
+  Constitución, que **no se hace en esta fase**. La alta disponibilidad de PostgreSQL y Redis
+  (réplicas, conmutación) queda fuera de alcance.
+
+- **Rationale**:
+  - El diseño ya guarda el estado compartido en PostgreSQL (sesiones, bloqueos, auditoría) y no
+    en las réplicas. Bastan ajustes de configuración y reglas de concurrencia que además
+    corrigen problemas que ya existen con varios procesos de Gunicorn en una sola instancia.
+  - No suma tecnologías: `upstream`, `resolve`, `select_for_update`, `CONN_MAX_AGE`, los
+    chequeos del sistema de Django y `--scale` son funciones de Nginx, Django y Docker Compose.
+
+- **Alternatives considered**:
+  - **Microservicios**: contradicen el Principio I y la indicación del docente.
+  - **Sesiones fijas en una réplica** (`ip_hash`): ocultan problemas de estado local y usan la
+    IP del cliente.
+  - **Campo de versión con 409 por conflicto**: obliga al usuario a repetir más acciones. Se
+    prefirió el bloqueo de fila, que serializa sin perder trabajo.
+  - **Secuencias de PostgreSQL por año**: no se reinician solas, exigen crear una por año y
+    consumen números aunque la transacción se deshaga.
+  - **"Máximo + 1"** sin bloqueo: genera códigos duplicados.
+  - **PgBouncer**: componente adicional, innecesario con el presupuesto calculado, e
+    incompatible con los bloqueos consultivos de sesión.
+  - **Migrar al arrancar el contenedor**: varias réplicas migrarían a la vez.
+  - **Kubernetes o Swarm ahora**: tecnología nueva sin necesidad en una demostración de un
+    solo servidor.
+
 ## Resumen de incógnitas
 
 Todas las "NEEDS CLARIFICATION" del contexto técnico quedan resueltas. Siguen pendientes, fuera
 del alcance de este plan:
 - el entorno de producción institucional (R16; Constitución, pendiente 4);
+- el despliegue en varios servidores y la adopción de un orquestador (R19, solo documentados);
 - la obtención efectiva de la VM gratuita de la opción A (región, verificación de la cuenta) (R16);
 - la conservación de la auditoría (R10; Constitución, pendiente 2) y la frecuencia y retención
   de los respaldos (R9, R16; Constitución, pendiente 3);

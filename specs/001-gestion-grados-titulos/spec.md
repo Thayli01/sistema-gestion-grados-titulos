@@ -352,6 +352,13 @@ que avanza hasta registrar el título como conferido.
   procedimientos, todos los roles, observaciones, plazos vencidos y servicios simulados.
 - **FR-032**: Los formularios MUST validar los datos al ingresarlos y explicar los errores en
   lenguaje claro, y la interfaz MUST adaptarse a pantallas de computadora y de teléfono.
+- **FR-033**: El sistema MUST poder ejecutarse con varias instancias idénticas de la aplicación
+  atendiendo a la vez, sin dejar de ser una sola aplicación modular. Una sesión iniciada, el rol
+  activo y los documentos cargados MUST seguir disponibles aunque cada solicitud la atienda una
+  instancia distinta, y la caída de una instancia MUST NOT interrumpir el servicio mientras queden
+  otras. Dos acciones simultáneas sobre el mismo expediente MUST NOT producir estados
+  inconsistentes, decisiones duplicadas ni códigos de expediente repetidos. Requisito técnico
+  indicado por el docente; no deriva del reglamento (plan; research R19).
 
 ### Key Entities *(include if feature involves data)*
 
@@ -403,6 +410,11 @@ que avanza hasta registrar el título como conferido.
   bitácora con usuario y fecha.
 - **SC-008**: Al menos 8 de cada 10 participantes de una prueba de usabilidad (estudiantes y
   personal administrativo) completan su tarea principal sin ayuda en el primer intento.
+- **SC-009**: Con 3 instancias de la aplicación en un solo servidor, una sesión iniciada en una
+  instancia sigue válida con su rol activo en las otras; un documento cargado en una se descarga
+  desde otra sin cambios; al detener una instancia, el 100 % de las consultas siguientes se
+  atienden mientras quede otra; y 2 acciones simultáneas sobre el mismo expediente nunca
+  producen dos transiciones ni dos códigos iguales (FR-033).
 
 ## Assumptions
 
@@ -424,6 +436,9 @@ que avanza hasta registrar el título como conferido.
 - El registro de los grados y títulos en SUNEDU queda fuera del alcance de esta versión. Solo se
   consulta, de forma simulada, la inscripción del bachiller como requisito del título.
 - Los usuarios tienen acceso a internet desde una computadora o un teléfono.
+- El escalamiento horizontal (FR-033) se demuestra en un solo servidor. El despliegue en varios
+  servidores y el uso de un orquestador solo se documentan como evolución posible (research
+  R19).
 
 ## Aspectos de la normativa pendientes de validación
 

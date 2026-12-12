@@ -19,13 +19,17 @@ implementación: los comandos indicados existirán cuando se ejecuten las tareas
 
 ```bash
 cp .env.example .env                 # completar las claves; .env no se versiona
-docker compose up -d --build         # proxy, frontend, backend, programador, mock-servicios, postgres, redis
-docker compose exec backend python manage.py migrate
+docker compose build
+docker compose up -d postgres redis
+docker compose run --rm backend python manage.py migrate   # una sola vez, aparte del arranque (research R19)
+docker compose up -d                 # proxy, frontend, backend, programador, mock-servicios, postgres, redis
 docker compose exec backend python manage.py cargar_demo   # datos ficticios (Principio X)
 ```
 
 Resultado esperado: `http://localhost:8080` muestra el inicio de sesión. `docker compose ps`
-muestra los siete servicios en estado `running`/`healthy`.
+muestra los siete servicios en estado `running`/`healthy`. Las migraciones nunca se ejecutan al
+arrancar un contenedor: tras cada actualización se repite el paso `run --rm ... migrate` antes
+de `up`.
 
 ## Usuarios de demostración
 
@@ -36,18 +40,55 @@ feriados de ejemplo y expedientes en distintas etapas, incluidos vencidos.
 
 ## Pruebas automatizadas
 
+Backend (la imagen incluye las herramientas de desarrollo cuando `BACKEND_DESARROLLO=true` en
+`.env`):
+
 ```bash
 docker compose exec backend pytest                     # unitarias, integración y contrato
 docker compose exec backend pytest tests/unit          # reglas de dominio, sin base de datos
-docker compose exec frontend npm test                  # componentes y formularios
 docker compose exec backend ruff check . && docker compose exec backend mypy
-docker compose exec frontend npm run lint && docker compose exec frontend npm run typecheck
+```
+
+Frontend: el contenedor `frontend` solo contiene Nginx con los archivos compilados y no tiene
+Node.js, así que `docker compose exec frontend npm ...` no funciona. Las pruebas se ejecutan en el
+entorno de desarrollo, con Node.js 24 instalado:
+
+```bash
+cd frontend
+npm ci                                                 # instala las dependencias de package-lock.json
+npm test                                               # componentes y formularios (Vitest)
+npm run lint && npm run typecheck
+```
+
+Sin Node.js en el equipo, las mismas órdenes pueden ejecutarse en un contenedor temporal con la
+imagen `node:24-alpine`, la misma que usa la etapa de compilación de `docker/frontend.Dockerfile`.
+El volumen anónimo `/app/node_modules` evita que el contenedor escriba en la carpeta
+`frontend/node_modules` del equipo dependencias compiladas para Linux:
+
+```bash
+docker run --rm -v "$PWD/frontend:/app" -v /app/node_modules -w /app node:24-alpine sh -c "npm ci && npm test && npm run lint && npm run typecheck"
 ```
 
 Resultado esperado: todas las pruebas obligatorias de research R13 pasan (reglas de negocio, casos
 de uso e integraciones, incluidos sus errores). La cobertura se informa como referencia frente a
 los objetivos de R13, que no bloquean mientras no se confirme su viabilidad. Las mismas
 verificaciones corren en GitHub Actions en cada pull request.
+
+## Escalamiento horizontal (research R19)
+
+```bash
+docker compose up -d --scale backend=3        # o BACKEND_REPLICAS=3 en .env
+docker compose ps backend                     # tres réplicas healthy
+docker compose exec --index 2 backend python manage.py check   # exec entra en la réplica 1 si no se indica --index
+```
+
+Antes de escalar se comprueba el presupuesto de conexiones de research R19:
+`BACKEND_REPLICAS × GUNICORN_WORKERS + MOCK_SERVICIOS_WORKERS + 2 (programador) + 5 (mantenimiento) ≤ POSTGRES_MAX_CONNECTIONS − 3 (reservadas al superusuario)`.
+`python manage.py check` muestra una advertencia si no se cumple. El `programador` y el
+`restaurador` nunca se escalan.
+
+La prueba automatizada de escalamiento (`backend/tests/escalamiento/`) no forma parte de
+`pytest` normal: se ejecuta contra el Compose levantado, en su propio trabajo de CI.
 
 ## Escenarios de validación manual
 
@@ -78,6 +119,7 @@ Para simular el paso del tiempo, el entorno de desarrollo permite fijar la fecha
 | V19 | US6 | Usar un egresado sin inscripción en el registro nacional simulado | Se marca el requisito g) del Art. 73 como no cumplido |
 | V20 | Edge case | Detener `mock-servicios` y verificar un recibo | El documento queda "verificación pendiente" y se puede reintentar; no se pierde el expediente |
 | V21 | FR-032 | Repetir V1–V3 en un teléfono o con el navegador a 375 px de ancho | Todas las pantallas son usables sin desplazamiento horizontal |
+| V22 | FR-033, SC-009 (R19) | Con una réplica: iniciar sesión, cambiar el rol activo y cargar un documento. Escalar a 3 y detener la réplica 1. Repetir consultas, descargar el documento, detener la réplica 2 mientras se consulta la bandeja, y ejecutar `revisar_plazos` a la vez desde dos réplicas | La sesión y el rol activo siguen válidos en réplicas que no atendieron el inicio de sesión; el documento se descarga con el mismo SHA-256; las consultas siguen respondiendo mientras quede una réplica; no hay alertas ni notificaciones duplicadas; `pg_stat_activity` no supera el presupuesto de conexiones |
 
 ## Verificación de la Constitución
 
@@ -87,3 +129,6 @@ Para simular el paso del tiempo, el entorno de desarrollo permite fijar la fecha
   catálogos, y todas tienen TTL (`redis-cli ttl <clave>` > 0).
 - **Principio III**: un `UPDATE` o `DELETE` manual sobre la tabla de auditoría en PostgreSQL falla.
 - **Principio X**: `cargar_demo` no lee ningún archivo externo; todos sus datos son generados.
+- **Escalamiento** (Principios I y VII; R19): `curl -s http://localhost:8080/api/v1/salud` responde
+  `{"estado": "LISTO"}` sin sesión y sin datos del servidor; con varias réplicas, el sistema
+  sigue siendo un solo monolito (la misma imagen en todas).

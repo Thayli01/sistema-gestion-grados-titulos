@@ -5,10 +5,14 @@ info:
   description: |
     Contrato de la API REST entre el frontend y el backend (Constitución, Principio I).
     Autenticación por sesión con cookie HttpOnly y token CSRF (research R3).
-    Todas las rutas, salvo /auth/login, exigen sesión. Cada acción se autoriza con el
+    Todas las rutas, salvo /auth/login, /salud y /salud/proceso, exigen sesión. Cada acción se autoriza con el
     rol activo de la sesión y el ámbito del expediente; un acceso denegado responde 403
     y queda en la auditoría.
     Errores: formato ProblemaValidacion (400) o Problema (401, 403, 404, 409).
+    Concurrencia (research R19): las acciones que cambian el estado de un expediente o
+    subproceso se serializan con un bloqueo de fila; si la espera supera el límite
+    configurado, la API responde 409 con código EXPEDIENTE_OCUPADO, no guarda nada y la
+    acción puede reintentarse.
 servers:
   - url: /api/v1
 
@@ -26,8 +30,45 @@ tags:
   - name: Notificaciones
   - name: Administración
   - name: Auditoría
+  - name: Operación
+    description: Comprobaciones de salud para el proxy, Docker Compose u otro orquestador (research R19)
 
 paths:
+  /salud:
+    get:
+      tags: [Operación]
+      summary: Preparación para recibir solicitudes
+      description: |
+        Comprueba que el proceso atiende y que PostgreSQL responde a una consulta mínima. Redis
+        no se comprueba, porque el sistema funciona sin él (research R11). No exige sesión, no
+        se audita y no devuelve versiones, nombres de servidores, réplicas, mensajes de error ni
+        datos de la base. Es el healthcheck del servicio backend en Docker Compose.
+      security: []
+      responses:
+        "200":
+          description: Lista para recibir solicitudes (estado LISTO)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EstadoPreparacion" }
+        "503":
+          description: PostgreSQL no disponible; la réplica no debe recibir solicitudes (estado NO_LISTO)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EstadoPreparacion" }
+  /salud/proceso:
+    get:
+      tags: [Operación]
+      summary: Disponibilidad del proceso
+      description: |
+        Responde si el proceso de la aplicación atiende, sin consultar PostgreSQL ni Redis. No
+        exige sesión, no se audita y no devuelve información del servidor.
+      security: []
+      responses:
+        "200":
+          description: El proceso atiende
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EstadoProceso" }
   /auth/login:
     post:
       tags: [Autenticación]
@@ -332,8 +373,10 @@ paths:
         "403": { $ref: "#/components/responses/Prohibido" }
         "409":
           description: |
-            Transición no permitida, o el tipo necesita un manejador del procedimiento que no está
-            inscrito (código MANEJADOR_NO_REGISTRADO; no se guarda nada; research R2)
+            Transición no permitida, el tipo necesita un manejador del procedimiento que no está
+            inscrito (código MANEJADOR_NO_REGISTRADO; no se guarda nada; research R2), o el
+            expediente está ocupado por otra acción simultánea (código EXPEDIENTE_OCUPADO; no se
+            guarda nada; research R19)
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problema" }
@@ -844,7 +887,10 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Problema" }
     TransicionNoPermitida:
-      description: La acción no está permitida en el estado actual (p. ej. tercera ronda de observaciones)
+      description: |
+        La acción no está permitida en el estado actual (p. ej. tercera ronda de observaciones,
+        o el estado cambió por otra solicitud simultánea), o el expediente está ocupado por otra
+        acción y se superó el tiempo de espera (código EXPEDIENTE_OCUPADO; research R19)
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Problema" }
@@ -1133,8 +1179,20 @@ components:
       type: object
       required: [codigo, mensaje]
       properties:
-        codigo: { type: string, examples: [TRANSICION_NO_PERMITIDA, MAXIMO_RONDAS_OBSERVACION, SUBPROCESO_REQUERIDO, SOLICITUD_CAMBIO_REQUERIDA, MANEJADOR_NO_REGISTRADO, VERIFICADOR_NO_REGISTRADO, PROCEDIMIENTO_NO_REGISTRADO, TIPO_NO_REGISTRADO] }
+        codigo: { type: string, examples: [TRANSICION_NO_PERMITIDA, MAXIMO_RONDAS_OBSERVACION, SUBPROCESO_REQUERIDO, SOLICITUD_CAMBIO_REQUERIDA, MANEJADOR_NO_REGISTRADO, VERIFICADOR_NO_REGISTRADO, PROCEDIMIENTO_NO_REGISTRADO, TIPO_NO_REGISTRADO, EXPEDIENTE_OCUPADO] }
         mensaje: { type: string, description: Mensaje claro para el usuario (FR-032) }
+    EstadoPreparacion:
+      type: object
+      required: [estado]
+      additionalProperties: false
+      properties:
+        estado: { type: string, enum: [LISTO, NO_LISTO] }
+    EstadoProceso:
+      type: object
+      required: [estado]
+      additionalProperties: false
+      properties:
+        estado: { type: string, enum: [ACTIVO] }
     ProblemaValidacion:
       allOf:
         - $ref: "#/components/schemas/Problema"

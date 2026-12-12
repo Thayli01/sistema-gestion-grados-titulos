@@ -31,6 +31,9 @@ Reglas: un usuario puede tener varias asignaciones, incluidas MESA_PARTES y
 PERSONAL_ADMINISTRATIVO a la vez (FR-026b). ASESOR y JURADO no tienen ámbito fijo: su acceso se
 limita a los expedientes en los que están designados. UNIDAD_CGT y ADMINISTRADOR tienen ámbito
 institucional. La sesión guarda una sola asignación como **rol activo** (research R3).
+Las sesiones (con el rol activo) se guardan en PostgreSQL, en la tabla de sesiones de Django,
+para que cualquier réplica del backend las reconozca; las caducadas se eliminan una vez al día
+con `clearsessions` desde el `programador` (research R19).
 
 ### Estudiante
 | Campo | Tipo | Reglas |
@@ -108,7 +111,7 @@ Todos los catálogos se guardan en caché (research R11) y se invalidan al modif
 | Campo | Tipo | Reglas |
 |-------|------|--------|
 | id | UUID PK | |
-| codigo | texto | único, generado: `BAC-2026-000123`, `TIT-2026-000045` |
+| codigo | texto | único (restricción en la base), generado: `BAC-2026-000123`, `TIT-2026-000045`. Se asigna al crear el expediente, en la misma transacción, con `ContadorExpediente` (abajo; research R19) |
 | procedimiento | enumeración | BACHILLER, TITULACION_TESIS. Solo dos procedimientos institucionales (FR-001, research R18) |
 | escuela | FK EscuelaProfesional | define el ámbito |
 | estado | enumeración | BACHILLER: estados de §5.1. TITULACION_TESIS: estado general del procedimiento (§5.2) |
@@ -120,6 +123,20 @@ Todos los catálogos se guardan en caché (research R11) y se invalidan al modif
 Un expediente de TITULACION_TESIS cubre todo el procedimiento: proyecto, revisión, ejecución,
 informe final, sustentación y trámite final del título. No se crean expedientes separados para la
 tesis y para el título.
+
+### ContadorExpediente [expedientes]
+`ContadorExpediente(procedimiento, anio, ultimo)`, con unicidad por `(procedimiento, anio)`
+(research R19). Genera el correlativo de `Expediente.codigo` a través del puerto
+`GeneradorCodigoExpediente` de `expedientes`, que usan todos los casos de uso que crean
+expedientes:
+1. en la transacción que crea el expediente, inserta la fila del año si no existe
+   (`INSERT … ON CONFLICT DO NOTHING`);
+2. la bloquea (`SELECT … FOR UPDATE`), incrementa `ultimo` y compone el código con el prefijo
+   del procedimiento (`BAC`, `TIT`), el año y `ultimo` con 6 dígitos.
+
+El año lo da el puerto `Reloj` (America/Lima). Dos creaciones simultáneas nunca obtienen el
+mismo número, y si la transacción se deshace el número no se consume. Cada año y cada
+procedimiento empiezan en `000001`.
 
 ### IntegranteExpediente
 `IntegranteExpediente(expediente FK, estudiante FK, orden 1|2)`. Regla: máximo 2 integrantes, y 2
@@ -200,7 +217,8 @@ Si se valida un expediente conjunto, basta con que exista un único subproceso.
 | expediente | FK Expediente | |
 | subproceso | FK Subproceso ? | en TITULACION_TESIS, el subproceso al que corresponde la presentación (cuando `tramite` es SOLICITUD_TITULO, el TRAMITE_TITULO del integrante que presenta); vacío en BACHILLER |
 | tramite | texto | qué presentación recibe; valor inscrito por el procedimiento del expediente (ver "Vocabulario extensible"). Hoy: bachiller inscribe SOLICITUD_BACHILLER; titulación, PROYECTO_TESIS, TESIS_CONCLUIDA, SOLICITUD_SUSTENTACION y SOLICITUD_TITULO |
-| numero_expediente_oficial | texto | obligatorio; único por año |
+| numero_expediente_oficial | texto | obligatorio; único por año: restricción en la base sobre `(numero_expediente_oficial, anio)` |
+| anio | entero | año de `fecha_oficial` en la hora de Lima (America/Lima), calculado y guardado al registrar la recepción; no se edita. Se guarda como campo porque PostgreSQL no puede indexar el año de una fecha con zona horaria |
 | fecha_oficial | fecha-hora | obligatoria; no futura |
 | constancia | FK Documento | obligatoria (archivo de la constancia de recepción) |
 | registrado_por | FK Usuario | debe tener rol activo MESA_PARTES (FR-006a) |
@@ -257,7 +275,12 @@ detecta, registra una `AlertaPlazo` (§6) y notifica, pero no cambia `Etapa.esta
 
 ### Decision
 `Decision(id, expediente FK, etapa FK, tipo, resultado: FAVORABLE | DESFAVORABLE, documento FK,
-registrada_por FK, rol_activo)`. Registrar una `Decision` es la única forma de avanzar las etapas
+registrada_por FK, rol_activo)`. Restricción de unicidad en la base sobre `(etapa, tipo,
+documento)`: el doble envío de la misma decisión sobre la misma etapa no se registra dos veces
+(research R19). Un mismo documento **puede** respaldar decisiones de etapas distintas, incluidas
+las de distintos subprocesos (por ejemplo, una sola resolución para los dos integrantes de una
+tesis grupal): si eso procede o no depende de aspectos normativos pendientes (spec, aspecto 16),
+y la base no lo impide. Registrar una `Decision` es la única forma de avanzar las etapas
 que dependen de una autoridad (FR-008). La etapa, y por tanto el subproceso, se determina según
 "Selección del subproceso" (§3).
 
@@ -292,6 +315,31 @@ procedimiento inscribe los suyos con la transición 🔒 que producen. Valores q
 
 Una decisión DESFAVORABLE solo produce la transición que §5 indique para ese caso; si §5 no la
 define, la decisión queda registrada y el estado no cambia.
+
+### Concurrencia e integridad [expedientes]
+Regla para varias réplicas y varios procesos (research R19):
+- **Bloqueo de fila**: todo caso de uso que cambie el estado de un expediente o de un
+  subproceso se ejecuta en una transacción.
+  - **Qué incluye**: transiciones, decisiones, observaciones y su levantamiento, envío,
+    recepción física, apertura y conclusión de subprocesos, y los casos de uso de cada
+    procedimiento que cambian estado.
+  - **Orden**: antes de leer el estado bloquea con `SELECT … FOR UPDATE` primero la fila del
+    `Expediente` y después la del `Subproceso` afectado. Nunca en otro orden.
+- **Solicitudes simultáneas**: la segunda espera y vuelve a validar sobre el estado
+  actualizado. Si la acción ya no está permitida, responde 409 `TRANSICION_NO_PERMITIDA`. Si la
+  espera supera `DB_LOCK_TIMEOUT` (5 s por defecto), responde 409 `EXPEDIENTE_OCUPADO` y no
+  guarda nada.
+- **Restricciones en la base** (última barrera, aunque falle el bloqueo):
+  - `Expediente.codigo` único;
+  - `ContadorExpediente (procedimiento, anio)` único;
+  - `RecepcionFisica (numero_expediente_oficial, anio)` único;
+  - `Decision (etapa, tipo, documento)` único;
+  - unicidades parciales de `Subproceso`;
+  - `SolicitudCambio.decision` único (§4);
+  - `Calificacion` única por miembro (§4);
+  - `AlertaPlazo` y `Notificacion` (§6).
+- **Sin reglas normativas no validadas**: no se agregan restricciones que dependan de una regla
+  no validada. Por ejemplo, el número de expedientes en curso por estudiante no se limita.
 
 ## 4. Titulación mediante tesis [titulacion]
 
@@ -345,8 +393,8 @@ mayor categoría y antigüedad. El mismo jurado revisa proyecto, tesis y sustent
 ### SolicitudCambio
 `SolicitudCambio(expediente FK, tipo: ASESOR | MIEMBRO_JURADO, solicitante FK, justificacion,
 estado: PENDIENTE | RESUELTA_FAVORABLE | RESUELTA_DESFAVORABLE, resolucion FK Documento ?,
-decision FK Decision ?)`. `decision` es la decisión RESOLUCION_CAMBIO que la resolvió (§3,
-Decision).
+decision FK Decision ? única)`. `decision` es la decisión RESOLUCION_CAMBIO que la resolvió (§3,
+Decision); es única en la base, para que una decisión no resuelva dos solicitudes (research R19).
 El cambio solo se aplica con la resolución registrada (FR-022).
 
 ### RetiroIntegrante [titulacion]
@@ -492,6 +540,12 @@ reincorporados y referencias sin entidad). Una restauración exitosa se registra
 resultante; una fallida, en la base actual (que queda intacta). Además, siempre en la salida del
 comando y en el registro del destino de respaldos, para que quede constancia aunque falle.
 
+### FechaFijada [compartido]
+`FechaFijada(id = 1, fecha_hora, fijada_en)`: una sola fila, usada solo con `ENTORNO=desarrollo`
+(comando `fijar_fecha`, quickstart). `RelojFijable` la lee de la base en cada consulta, de modo
+que todas las réplicas del backend y el `programador` usan la misma fecha (research R19). Fuera
+de desarrollo no se consulta y el comando se niega.
+
 ### Manifiesto de respaldo y auditoría conservada (fuera de la base)
 No son tablas: son archivos en el destino de respaldos (research R16).
 - **Manifiesto** de cada respaldo: volcado de la base al que corresponde, SHA-256 de cada
@@ -542,3 +596,4 @@ El `resumen` no incluye contenido de documentos ni datos personales sensibles.
 | FR-023 – FR-025 | DiaNoLaborable, ParametroPlazo, Etapa.vence (vencida calculada), AlertaPlazo, EjecucionTarea, Notificacion |
 | FR-026 – FR-027 | AsignacionRol, RegistroAuditoria.rol_activo |
 | FR-029 | Catálogos |
+| FR-033, SC-009 (escalamiento horizontal; research R19) | ContadorExpediente, "Concurrencia e integridad" (§3), FechaFijada; sesiones en PostgreSQL (§1) |

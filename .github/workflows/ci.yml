@@ -1,0 +1,98 @@
+# Integración continua obligatoria (Constitución, Principio V; research R13).
+# Corre en cada pull request y en la rama principal. La cobertura se informa sin bloquear.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend (ruff, mypy, pytest, migraciones)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: grados_titulos
+          POSTGRES_USER: grados_titulos
+          POSTGRES_PASSWORD: clave-ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U grados_titulos -d grados_titulos"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      ENTORNO: pruebas
+      POSTGRES_DB: grados_titulos
+      POSTGRES_USER: grados_titulos
+      POSTGRES_PASSWORD: clave-ci
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: "5432"
+      REDIS_URL: redis://localhost:6379/0
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Instalar dependencias
+        run: |
+          python -m pip install --upgrade pip
+          pip install .
+          pip install --group dev
+      - name: Ruff
+        run: ruff check .
+      - name: Mypy (dominio/ y aplicacion/)
+        run: mypy
+      - name: Pytest con cobertura (informativa)
+        run: pytest --cov=modulos --cov=config --cov-report=term
+      - name: Migraciones pendientes
+        run: python manage.py makemigrations --check --dry-run
+
+  frontend:
+    name: Frontend (eslint, tsc, vitest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: ESLint
+        run: npm run lint
+      - name: Tipos
+        run: npm run typecheck
+      - name: Vitest con cobertura (informativa)
+        run: npm test -- --coverage
+
+  imagenes:
+    name: Construcción de imágenes Docker
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Imagen del backend
+        run: docker build -f docker/backend.Dockerfile -t grados-titulos-backend:ci .
+      - name: Imagen del frontend
+        run: docker build -f docker/frontend.Dockerfile -t grados-titulos-frontend:ci .
+      - name: Configuración de Docker Compose
+        run: |
+          cp .env.example .env
+          sed -i 's/^POSTGRES_PASSWORD=$/POSTGRES_PASSWORD=clave-ci/' .env
+          docker compose config --quiet

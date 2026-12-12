@@ -27,7 +27,10 @@ demostración pública se despliega en una VM gratuita con el mismo Docker Compo
 seleccionada); los servicios gestionados con planes gratuitos quedan solo como alternativa de
 contingencia (opción B). Ninguna de las dos tiene garantía de permanencia ni SLA (research R16).
 La tarea periódica de plazos solo calcula vencimientos, registra alertas y notifica: nunca cambia
-estados (research R7). Las decisiones están en [research.md](research.md).
+estados (research R7). El backend escala horizontalmente como varias réplicas idénticas del
+mismo monolito detrás de Nginx, sin estado propio en cada réplica; se demuestra en un solo
+servidor con Docker Compose y el paso a varios servidores u orquestadores solo se documenta
+(research R19). Las decisiones están en [research.md](research.md).
 
 ## Technical Context
 
@@ -38,7 +41,7 @@ Vite 7, React Router, TanStack Query, React Hook Form + Zod (research R1, R14, R
 
 **Storage**: PostgreSQL 17 (datos y sesiones); documentos detrás del puerto `AlmacenDocumentos`
 con dos adaptadores: volumen de Docker (local y opción A, el que se usa) o bucket privado
-compatible con S3 vía `django-storages` (solo si se activa la opción B), siempre persistente y con respaldo externo (research R9); Redis 7
+compatible con S3 vía `django-storages` (si se activa la opción B, y **obligatorio** si el backend se despliega en más de un servidor, research R19), siempre persistente y con respaldo externo (research R9); Redis 7
 solo como caché de catálogos con TTL (research R11)
 
 **Testing**: pytest + pytest-django (unitarias, integración, contrato, arquitectura); Vitest +
@@ -55,11 +58,21 @@ definido (research R16)
 **Performance Goals**: el 95 % de las consultas de bandeja y detalle responden en menos de 1 s con
 200 usuarios concurrentes; carga de archivos de 10 MB en menos de 10 s en red institucional
 
+**Escalamiento horizontal** (FR-033, SC-009; research R19): varias réplicas del backend en un solo servidor con
+`docker compose up --scale backend=N`, repartidas por Nginx (`upstream` con `resolve`);
+sesiones, rol activo, bloqueos de tareas y fecha fijada en PostgreSQL; documentos en el volumen
+compartido (con más de un servidor, `STORAGE_BACKEND=s3` es obligatorio); bloqueo de fila en
+transiciones y decisiones; numeración de expedientes con tabla contador; conexiones
+persistentes con presupuesto verificado, sin PgBouncer; migraciones como paso aparte;
+`programador` con una sola réplica; comprobaciones `/salud` y `/salud/proceso`. Kubernetes y
+Docker Swarm solo se documentan como evolución, sin adoptarse
+
 **Constraints**: un solo desarrollador; solo datos ficticios; integraciones externas solo
 simuladas; el sistema no toma decisiones de autoridades (FR-008); plazos en días hábiles con
 feriados configurables; el dominio no importa Django; cookie de sesión siempre de primera parte
 (mismo origen o mismo sitio, nunca `SameSite=None`); los planes gratuitos pueden cambiar o
-desaparecer y no ofrecen disponibilidad garantizada
+desaparecer y no ofrecen disponibilidad garantizada; en una sola VM, las réplicas comparten CPU,
+memoria y el límite de conexiones de PostgreSQL (research R19)
 
 **Scale/Scope**: 1 universidad, ~10 facultades, ~30 escuelas, ~3 000 trámites por año, ~200
 usuarios concurrentes en picos; 2 procedimientos (bachiller; título por tesis con 4 subprocesos), 10 roles (incluye Mesa de Partes), ~35 pantallas
@@ -70,13 +83,13 @@ usuarios concurrentes en picos; 2 procedimientos (bachiller; título por tesis c
 
 | Principio | Verificación en este plan | Estado |
 |-----------|---------------------------|--------|
-| I. Arquitectura modular | Monolito modular con módulos delimitados (estructura abajo); capas hexagonales `dominio/aplicacion/infraestructura/api`; frontend y backend separados por API REST ([contracts/api-sistema.yaml](contracts/api-sistema.yaml)); prueba automática de límites de capas y de dependencias entre módulos; los módulos comunes no dependen de `bachiller` ni de `titulacion`, que aportan sus reglas por puertos inscritos en `expedientes` (R2) | ✅ |
+| I. Arquitectura modular | Monolito modular con módulos delimitados (estructura abajo); capas hexagonales `dominio/aplicacion/infraestructura/api`; frontend y backend separados por API REST ([contracts/api-sistema.yaml](contracts/api-sistema.yaml)); prueba automática de límites de capas y de dependencias entre módulos; los módulos comunes no dependen de `bachiller` ni de `titulacion`, que aportan sus reglas por puertos inscritos en `expedientes` (R2); el escalamiento horizontal replica el monolito completo, sin dividirlo en microservicios (R19) | ✅ |
 | II. Tecnologías establecidas | React + Vite + TypeScript, Python + DRF, PostgreSQL, Redis, Docker, GitHub Actions. Las librerías de apoyo son del mismo ecosistema y están justificadas en R9 (`django-storages`) y R13–R15; el proxy inverso es Nginx y Django se ejecuta con Gunicorn, como herramientas de despliegue (R16, decisión del 2026-12-12); los respaldos usan las herramientas cliente de PostgreSQL (`pg_dump`, `pg_restore`) y `boto3`, que ya llega con `django-storages` (R16); los servicios gratuitos de R16 alojan las mismas tecnologías y no las sustituyen; se rechazaron Celery, MinIO obligatorio y JWT por complejidad innecesaria (R3, R7, R9) | ✅ |
 | III. Seguridad | Roles y permisos con ámbito (R4); rol activo auditado (R3); auditoría de solo inserción sin contraseñas, tokens ni contenido sensible, con retención pendiente de validación (R10); archivos solo por endpoint autorizado o URL firmada de 60 s (R9); cookies seguras, CSRF y proxy configurados (R16); secretos en `.env` no versionado | ✅ |
 | IV. Integraciones por adaptadores | Seis puertos con adaptadores HTTP hacia `mock-servicios` con datos ficticios ([contracts/mock-servicios.yaml](contracts/mock-servicios.yaml)); cada integración real tendrá su propio adaptador (datos, autenticación, errores); sin acceso a bases de datos ajenas (R12) | ✅ |
 | V. Calidad y pruebas | Criterios de aceptación en spec.md; unitarias de dominio, integración y contrato; pruebas obligatorias de reglas de negocio e integraciones; CI obligatoria antes de integrar a la rama principal; porcentajes de cobertura como objetivos sujetos a evaluación: 90 % en `dominio/`, 80 % global en el backend y 70 % en el frontend (R13) | ✅ |
 | VI. Caché | Redis solo para catálogos, TTL de 1 h, invalidación al modificar, sin datos sensibles; el sistema funciona sin Redis; bloqueos de tareas en PostgreSQL, no en Redis (R7, R11) | ✅ |
-| VII. Despliegue | Docker Compose reproducible; GitHub Actions construye y prueba; configuración por entorno en `.env`; migraciones versionadas y verificadas en CI; archivos y base de datos persistentes entre despliegues, con respaldos externos ejecutados periódicamente por el servicio `programador` mediante el comando `respaldar`, registrados en `EjecucionTarea` y con restauración probada; la copia de documentos es acumulativa y la retención solo afecta a los volcados de la base, y `restaurar` se ejecuta en un contenedor de un solo uso (`restaurador`), se niega a sobrescribir una base con datos sin confirmación explícita y, al sobrescribir, conserva y reincorpora toda la auditoría, fallando de forma segura si no puede garantizarlo (R9, R16; frecuencia y retención provisionales); demostración pública en una VM con el mismo Docker Compose (R16, opción A); tareas periódicas sin Celery, con bloqueo y registro de ejecución, que no cambian estados (R7) | ✅ |
+| VII. Despliegue | Docker Compose reproducible; GitHub Actions construye y prueba; configuración por entorno en `.env`; migraciones versionadas y verificadas en CI; archivos y base de datos persistentes entre despliegues, con respaldos externos ejecutados periódicamente por el servicio `programador` mediante el comando `respaldar`, registrados en `EjecucionTarea` y con restauración probada; la copia de documentos es acumulativa y la retención solo afecta a los volcados de la base, y `restaurar` se ejecuta en un contenedor de un solo uso (`restaurador`), se niega a sobrescribir una base con datos sin confirmación explícita y, al sobrescribir, conserva y reincorpora toda la auditoría, fallando de forma segura si no puede garantizarlo (R9, R16; frecuencia y retención provisionales); demostración pública en una VM con el mismo Docker Compose (R16, opción A); tareas periódicas sin Celery, con bloqueo y registro de ejecución, que no cambian estados (R7); varias réplicas del backend con el mismo Docker Compose (`--scale`), migraciones como paso aparte y `programador` de una sola réplica; los orquestadores solo se documentan, sin cambiar este principio (R19) | ✅ |
 | VIII. Trazabilidad normativa | Máquinas de estado con artículo de origen por etapa, requisito y plazo ([data-model.md](data-model.md) §5); los 16 aspectos pendientes de spec.md se muestran como avisos y no se resuelven en código | ✅ |
 | IX. Usabilidad y accesibilidad | Diseño adaptable; validación con mensajes claros (R14); meta WCAG 2.1 AA (R17) | ✅ |
 | X. Datos de demostración | Comando `cargar_demo` con datos generados; ningún dato real (quickstart) | ✅ |
@@ -114,6 +127,12 @@ Principio II. Estas decisiones merecen atención, aunque no son violaciones:
 - Tras el cuarto análisis (2026-12-11): los tipos de decisión, de trámite de recepción, de alerta
   y de notificación son vocabulario extensible que inscribe cada procedimiento; el núcleo solo
   define los valores genéricos (R2).
+- Escalamiento horizontal (2026-12-12, R19): se mantiene el monolito modular y se ejecutan
+  varias réplicas del backend en un solo servidor. Todo lo que usa son funciones de Nginx,
+  Django, PostgreSQL y Docker Compose (`upstream` con `resolve`, `select_for_update`,
+  `CONN_MAX_AGE`, chequeos del sistema, `--scale`); no se agrega PgBouncer ni un orquestador.
+  Kubernetes y Docker Swarm quedan documentados como evolución posible, sin adoptarse ni
+  enmendar la Constitución. La verificación sigue aprobada.
 
 ## Project Structure
 
@@ -122,9 +141,9 @@ Principio II. Estas decisiones merecen atención, aunque no son violaciones:
 ```text
 specs/001-gestion-grados-titulos/
 ├── plan.md              # Este archivo
-├── research.md          # Fase 0: decisiones R1–R18
+├── research.md          # Fase 0: decisiones R1–R19
 ├── data-model.md        # Fase 1: entidades, reglas y máquinas de estado
-├── quickstart.md        # Fase 1: puesta en marcha y escenarios V1–V21
+├── quickstart.md        # Fase 1: puesta en marcha y escenarios V1–V22
 ├── contracts/
 │   ├── api-sistema.yaml     # API REST frontend ↔ backend (OpenAPI 3.1)
 │   └── mock-servicios.yaml  # Servicios externos simulados (OpenAPI 3.1)
@@ -137,9 +156,10 @@ specs/001-gestion-grados-titulos/
 
 ```text
 backend/
-├── config/                      # settings (base, desarrollo, pruebas, produccion), urls, wsgi
+├── config/                      # settings (base, desarrollo, pruebas, produccion), urls, wsgi, gunicorn.conf.py (R19)
 ├── modulos/
 │   ├── compartido/              # puertos comunes (Reloj, Auditor, AlmacenDocumentos, DestinoRespaldo), errores de dominio
+│   │                            # comprobaciones /salud y /salud/proceso, fecha fijada y presupuesto de conexiones (R19)
 │   │                            # infraestructura de tareas: EjecucionTarea, bloqueo consultivo, respaldar/restaurar (R7, R16)
 │   │                            # adaptadores de almacenamiento: sistema de archivos y S3 compatible (R9)
 │   ├── identidad/               # usuarios, AsignacionRol, rol activo, permisos (R3, R4)
@@ -165,7 +185,8 @@ backend/
     ├── unit/                    # dominio y casos de uso, sin base de datos
     ├── integration/             # API + PostgreSQL + Redis
     ├── contract/                # esquema generado vs contracts/*.yaml
-    └── arquitectura/            # límites de capas y dependencias entre módulos (R2)
+    ├── arquitectura/            # límites de capas y dependencias entre módulos (R2)
+    └── escalamiento/            # prueba con varias réplicas en Docker Compose; fuera de la ejecución normal (R19)
 
 frontend/
 ├── src/
@@ -182,10 +203,10 @@ frontend/
 │       └── administracion/
 └── tests/
 
-docker/                          # Dockerfiles y configuración del proxy inverso
-docker-compose.yml               # proxy, frontend, backend, programador, mock-servicios, postgres, redis; restaurador (perfil restauracion, solo a mano)
-.env.example                     # incluye STORAGE_BACKEND, credenciales S3 y orígenes confiables
-deploy/                          # guía y archivos de la opción A de R16 (VM); nota de contingencia de la opción B; procedimiento de respaldo y restauración (los comandos respaldar y restaurar están en el backend)
+docker/                          # Dockerfiles y configuración del proxy inverso (upstream con varias réplicas, R19)
+docker-compose.yml               # proxy, frontend, backend (BACKEND_REPLICAS réplicas), programador (una réplica), mock-servicios, postgres, redis; restaurador (perfil restauracion, solo a mano)
+.env.example                     # incluye STORAGE_BACKEND, credenciales S3, orígenes confiables, réplicas, procesos de Gunicorn y conexiones (R19)
+deploy/                          # guía y archivos de la opción A de R16 (VM); nota de contingencia de la opción B; procedimiento de respaldo y restauración (los comandos respaldar y restaurar están en el backend); escalamiento/ (limitaciones de una VM y evolución, R19)
 .github/workflows/ci.yml         # lint, tipos, pruebas, migraciones, imágenes
 docs/normativa/                  # reglamento (existente)
 ```
