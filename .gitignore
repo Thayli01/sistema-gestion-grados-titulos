@@ -1,0 +1,48 @@
+# Configuración sensible (Constitución: credenciales por variables de entorno)
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Node / frontend
+node_modules/
+dist/
+coverage/
+*.log
+
+# Archivos subidos y volúmenes locales (los documentos nunca se versionan)
+media/
+volumenes/
+datos/
+
+# Sistema operativo y editores
+.DS_Store
+Thumbs.db
+*.tmp
+*.swp
+.idea/
+.vscode/
+
+# Claves, certificados y credenciales (nunca se versionan)
+*.pem
+*.key
+*.crt
+*.p12
+secrets/
+credenciales*.json
+
+# Configuración local de Claude Code
+.claude/settings.local.json

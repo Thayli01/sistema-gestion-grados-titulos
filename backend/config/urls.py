@@ -1,0 +1,22 @@
+"""URL raíz.
+
+Toda la API cuelga de /api/v1/. La documentación generada (/api/docs/) solo existe con
+ENTORNO=desarrollo (research R15). Cada módulo agrega aquí sus rutas en su propia tarea.
+"""
+
+from django.conf import settings
+from django.urls import include, path
+
+urlpatterns_api_v1: list = []
+
+urlpatterns = [
+    path("api/v1/", include((urlpatterns_api_v1, "api"), namespace="v1")),
+]
+
+if settings.ENTORNO == "desarrollo":
+    from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
+
+    urlpatterns += [
+        path("api/docs/esquema/", SpectacularAPIView.as_view(), name="esquema-api"),
+        path("api/docs/", SpectacularSwaggerView.as_view(url_name="esquema-api"), name="docs-api"),
+    ]

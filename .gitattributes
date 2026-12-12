@@ -1,0 +1,6 @@
+# Finales de línea LF en el repositorio y en la copia de trabajo: los archivos se usan en
+# contenedores Linux (Docker) y en la CI.
+* text=auto eol=lf
+*.pdf binary
+*.png binary
+*.jpg binary

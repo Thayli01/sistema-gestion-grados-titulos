@@ -1,0 +1,58 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sistema-grados-titulos"
+version = "0.1.0"
+description = "Sistema Web Integrado de Gestión y Seguimiento de Grados Académicos y Títulos Profesionales de la UNSCH"
+requires-python = ">=3.12,<3.13"
+# Stack fijo (Constitución, Principio II; research R1, R9, R12, R15, R16)
+dependencies = [
+    "Django>=5.2,<5.3",
+    "djangorestframework>=3.16,<3.17",
+    "drf-spectacular>=0.28",
+    "psycopg[binary]>=3.2",
+    "django-storages[s3]>=1.14",
+    "redis>=5.2",
+    "httpx>=0.28",
+    "gunicorn>=23.0",
+]
+
+[dependency-groups]
+# Herramientas de calidad (research R13)
+dev = [
+    "pytest>=8.3",
+    "pytest-django>=4.9",
+    "pytest-cov>=6.0",
+    "ruff>=0.8",
+    "mypy>=1.13",
+    "django-stubs>=5.1",
+]
+
+[tool.setuptools]
+# Proyecto Django, no una librería: solo se instalan sus dependencias.
+packages = []
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+extend-exclude = ["**/migrations/**"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "DJ"]
+
+[tool.mypy]
+# Estricto en todas las carpetas dominio/ y aplicacion/, a cualquier profundidad
+# (incluidas titulacion/<subproceso>/dominio y aplicacion; research R2, R13).
+python_version = "3.12"
+files = ["modulos/**/dominio", "modulos/**/aplicacion"]
+mypy_path = "."
+explicit_package_bases = true
+strict = true
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "config.settings.pruebas"
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+addopts = "--import-mode=importlib"
