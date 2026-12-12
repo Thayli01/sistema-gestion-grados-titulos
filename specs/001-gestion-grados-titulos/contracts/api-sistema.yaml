@@ -1,0 +1,1148 @@
+openapi: 3.1.0
+info:
+  title: API del Sistema de Grados y Títulos - UNSCH
+  version: 0.1.0
+  description: |
+    Contrato de la API REST entre el frontend y el backend (Constitución, Principio I).
+    Autenticación por sesión con cookie HttpOnly y token CSRF (research R3).
+    Todas las rutas, salvo /auth/login, exigen sesión. Cada acción se autoriza con el
+    rol activo de la sesión y el ámbito del expediente; un acceso denegado responde 403
+    y queda en la auditoría.
+    Errores: formato ProblemaValidacion (400) o Problema (401, 403, 404, 409).
+servers:
+  - url: /api/v1
+
+tags:
+  - name: Autenticación
+  - name: Expedientes
+  - name: Bachiller
+    description: Procedimiento 1, grado académico de bachiller
+  - name: Titulación
+    description: |
+      Procedimiento 2, título profesional mediante tesis (research R18). Un solo expediente
+      (procedimiento TITULACION_TESIS) con los subprocesos PROYECTO, EJECUCION, SUSTENTACION y
+      TRAMITE_TITULO.
+  - name: Mesa de Partes
+  - name: Notificaciones
+  - name: Administración
+  - name: Auditoría
+
+paths:
+  /auth/login:
+    post:
+      tags: [Autenticación]
+      summary: Iniciar sesión
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [usuario, clave]
+              properties:
+                usuario: { type: string, description: DNI o correo }
+                clave: { type: string, format: password }
+      responses:
+        "200":
+          description: Sesión iniciada; devuelve el usuario y sus roles
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Sesion" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+  /auth/logout:
+    post:
+      tags: [Autenticación]
+      summary: Cerrar sesión
+      responses:
+        "204": { description: Sesión cerrada }
+  /auth/sesion:
+    get:
+      tags: [Autenticación]
+      summary: Usuario, roles y rol activo de la sesión actual
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Sesion" }
+          description: OK
+  /auth/rol-activo:
+    put:
+      tags: [Autenticación]
+      summary: Cambiar el rol activo (FR-026b)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [asignacion_id]
+              properties:
+                asignacion_id: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Rol activo cambiado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Sesion" }
+        "403": { $ref: "#/components/responses/Prohibido" }
+
+  /expedientes:
+    get:
+      tags: [Expedientes]
+      summary: Bandeja de expedientes según el rol activo y su ámbito (FR-004)
+      description: |
+        Devuelve una fila por expediente o, si el expediente tiene varios subprocesos abiertos
+        (hoy, TRAMITE_TITULO en una tesis de dos integrantes), una fila por subproceso abierto, con
+        su `subproceso_id`, su integrante, su etapa y su vencimiento (data-model.md §3,
+        "Identificación en las respuestas de lectura").
+      parameters:
+        - { name: procedimiento, in: query, schema: { $ref: "#/components/schemas/Procedimiento" } }
+        - { name: subproceso, in: query, schema: { $ref: "#/components/schemas/Subproceso" }, description: solo con procedimiento TITULACION_TESIS }
+        - { name: estado, in: query, schema: { type: string } }
+        - { name: vencidos, in: query, schema: { type: boolean }, description: "filtra por la condición calculada de vencimiento; no es un estado (FR-025)" }
+        - { name: buscar, in: query, schema: { type: string }, description: código, número oficial o nombre }
+        - { name: pagina, in: query, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200":
+          description: Página de expedientes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total: { type: integer }
+                  resultados:
+                    type: array
+                    items: { $ref: "#/components/schemas/ExpedienteResumen" }
+  /expedientes/{id}:
+    parameters: [ { $ref: "#/components/parameters/ExpedienteId" } ]
+    get:
+      tags: [Expedientes]
+      summary: Detalle y seguimiento del expediente (FR-003)
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExpedienteDetalle" }
+          description: OK
+        "403": { $ref: "#/components/responses/Prohibido" }
+        "404": { $ref: "#/components/responses/NoEncontrado" }
+  /expedientes/{id}/enviar:
+    parameters: [ { $ref: "#/components/parameters/ExpedienteId" } ]
+    post:
+      tags: [Expedientes]
+      summary: El estudiante envía la solicitud; pasa a PENDIENTE_RECEPCION_FISICA (FR-005, FR-006)
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                subproceso_id: { $ref: "#/components/schemas/SubprocesoRef" }
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExpedienteDetalle" }
+          description: Enviado
+        "400":
+          description: Faltan requisitos obligatorios
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProblemaValidacion" }
+        "409": { $ref: "#/components/responses/TransicionNoPermitida" }
+  /expedientes/{id}/documentos:
+    parameters: [ { $ref: "#/components/parameters/ExpedienteId" } ]
+    post:
+      tags: [Expedientes]
+      summary: Adjuntar copia digital de un requisito o un documento emitido
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [clase]
+              properties:
+                clase: { $ref: "#/components/schemas/ClaseDocumento" }
+                subproceso_id: { $ref: "#/components/schemas/SubprocesoRef" }
+                tipo_requisito: { type: string, description: código de TipoRequisito }
+                archivo: { type: string, format: binary, description: "PDF, JPG o PNG; máximo 10 MB" }
+                datos: { type: object, additionalProperties: true }
+                numero: { type: string }
+                fecha_emision: { type: string, format: date }
+      responses:
+        "201":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Documento" }
+          description: Creado
+        "400":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProblemaValidacion" }
+          description: Formato, tamaño o datos inválidos
+  /documentos/{id}/archivo:
+    get:
+      tags: [Expedientes]
+      summary: Descargar un archivo (autorizado y auditado)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Contenido del archivo
+          content:
+            application/pdf: {}
+            image/jpeg: {}
+            image/png: {}
+        "403": { $ref: "#/components/responses/Prohibido" }
+  /documentos/{id}/reintentar-verificacion:
+    post:
+      tags: [Expedientes]
+      summary: Reintentar la verificación externa de un documento (caso límite "servicio no disponible")
+      description: |
+        Vuelve a consultar el servicio externo que corresponde al tipo de requisito (registro
+        académico, pagos, registro nacional, etc.). Si el servicio sigue sin responder, el documento
+        conserva el estado NO_DISPONIBLE y el expediente no se pierde. Queda en la auditoría.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Documento" }
+          description: Verificación reintentada; el documento indica el resultado
+        "403": { $ref: "#/components/responses/Prohibido" }
+        "409":
+          description: |
+            El documento no requiere verificación externa, ya está verificado o no hay un
+            verificador inscrito para su requisito (código VERIFICADOR_NO_REGISTRADO; el documento
+            no cambia; research R2)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problema" }
+  /expedientes/{id}/transiciones:
+    parameters: [ { $ref: "#/components/parameters/ExpedienteId" } ]
+    post:
+      tags: [Expedientes]
+      summary: Ejecutar una transición permitida (derivar, elevar, remitir, subsanar)
+      description: |
+        Las transiciones que dependen de una autoridad (🔒 en data-model.md) se hacen con
+        /decisiones, no con este endpoint.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [accion]
+              properties:
+                accion: { type: string, examples: [DERIVAR_A_COMISION, ELEVAR_A_FACULTAD, REMITIR_A_JURADO, SUBSANAR] }
+                subproceso_id: { $ref: "#/components/schemas/SubprocesoRef" }
+                comentario: { type: string }
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExpedienteDetalle" }
+          description: Transición ejecutada
+        "403": { $ref: "#/components/responses/Prohibido" }
+        "409": { $ref: "#/components/responses/TransicionNoPermitida" }
+  /expedientes/{id}/observaciones:
+    parameters: [ { $ref: "#/components/parameters/ExpedienteId" } ]
+    post:
+      tags: [Expedientes]
+      summary: Registrar observaciones en la etapa actual (FR-014, máximo 2 rondas en etapas de jurado)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [observaciones]
+              properties:
+                subproceso_id: { $ref: "#/components/schemas/SubprocesoRef" }
+                observaciones:
+                  type: array
+                  minItems: 1
+                  items: { type: string }
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Observacion" }
+          description: Creadas
+        "409": { $ref: "#/components/responses/TransicionNoPermitida" }
+  /observaciones/{id}/levantar:
+    post:
+      tags: [Expedientes]
+      summary: Marcar una observación como levantada
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                comentario: { type: string }
+                documento_id: { type: string, format: uuid }
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Observacion" }
+          description: Levantada
+  /expedientes/{id}/decisiones:
+    parameters: [ { $ref: "#/components/parameters/ExpedienteId" } ]
+    post:
+      tags: [Expedientes]
+      summary: Registrar una decisión de autoridad con su documento (FR-007, FR-008)
+      description: |
+        Cada tipo de decisión corresponde a una transición 🔒 de data-model.md §5 (tabla de
+        correspondencia en data-model.md, "Decision"). La nominación del jurado se registra con
+        PUT /titulacion/{id}/jurado, que crea internamente la decisión NOMINACION_JURADO.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tipo, resultado, documento_id]
+              properties:
+                tipo: { $ref: "#/components/schemas/TipoDecision" }
+                resultado: { type: string, enum: [FAVORABLE, DESFAVORABLE] }
+                documento_id: { type: string, format: uuid, description: documento emitido con número y fecha }
+                subproceso_id: { $ref: "#/components/schemas/SubprocesoRef" }
+                solicitud_cambio_id:
+                  type: [string, "null"]
+                  format: uuid
+                  description: |
+                    Obligatorio cuando tipo es RESOLUCION_CAMBIO: la SolicitudCambio que se
+                    resuelve (debe estar PENDIENTE y pertenecer al expediente). Si falta, la API
+                    responde 400 con código SOLICITUD_CAMBIO_REQUERIDA. No se admite con otros tipos.
+      responses:
+        "201":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExpedienteDetalle" }
+          description: Decisión registrada; el expediente avanza
+        "403": { $ref: "#/components/responses/Prohibido" }
+        "409":
+          description: |
+            Transición no permitida, o el tipo necesita un manejador del procedimiento que no está
+            inscrito (código MANEJADOR_NO_REGISTRADO; no se guarda nada; research R2)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problema" }
+  /expedientes/{id}/auditoria:
+    parameters: [ { $ref: "#/components/parameters/ExpedienteId" } ]
+    get:
+      tags: [Auditoría]
+      summary: Historial auditado del expediente
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/RegistroAuditoria" }
+          description: OK
+
+  /bachiller/solicitudes:
+    post:
+      tags: [Bachiller]
+      summary: Crear solicitud de bachiller en BORRADOR (US1)
+      description: Datos del registro académico se completan con el servicio simulado.
+      responses:
+        "201":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExpedienteDetalle" }
+          description: Creada
+        "409":
+          description: Ya existe una solicitud de bachiller en curso
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problema" }
+
+  /titulacion/expedientes:
+    post:
+      tags: [Titulación]
+      summary: Iniciar el procedimiento de titulación con el proyecto de tesis en BORRADOR (US3, Art. 15)
+      description: |
+        Crea un expediente TITULACION_TESIS y abre su subproceso PROYECTO. El mismo expediente
+        acompaña la ejecución, la sustentación y el trámite de título; no se crean otros.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [titulo, linea_investigacion, enfoque, asesor_id]
+              properties:
+                titulo: { type: string }
+                linea_investigacion: { type: string }
+                enfoque: { type: string, enum: [CUALITATIVO, CUANTITATIVO, MIXTO] }
+                asesor_id: { type: string, format: uuid }
+                coasesor: { type: object, additionalProperties: true }
+                segundo_integrante_codigo: { type: string, description: código del segundo tesista (opcional) }
+      responses:
+        "201":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExpedienteDetalle" }
+          description: Creado
+        "400":
+          description: Más de 2 integrantes, tesis grupal no permitida en la escuela o asesor sin perfil
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProblemaValidacion" }
+  /titulacion/{id}/jurado:
+    parameters: [ { $ref: "#/components/parameters/ExpedienteId" } ]
+    get:
+      tags: [Titulación]
+      summary: Jurado vigente y sugerencia de presidente
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Jurado" }
+          description: OK
+    put:
+      tags: [Titulación]
+      summary: Registrar la nominación del jurado (FR-013, Art. 16)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [miembros, presidente_id, acto_nominacion_id]
+              properties:
+                miembros:
+                  type: array
+                  minItems: 3
+                  maxItems: 3
+                  items: { type: string, format: uuid }
+                presidente_id: { type: string, format: uuid }
+                acto_nominacion_id: { type: string, format: uuid }
+                justificacion_contratados: { type: string, description: obligatoria si hay docentes contratados (Art. 20) }
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Jurado" }
+          description: Nominado
+        "400":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProblemaValidacion" }
+          description: No son 3 miembros o el asesor no está incluido
+  /titulacion/{id}/solicitudes-cambio:
+    parameters: [ { $ref: "#/components/parameters/ExpedienteId" } ]
+    post:
+      tags: [Titulación]
+      summary: Solicitar cambio de asesor o de miembro del jurado (FR-022)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tipo, justificacion]
+              properties:
+                tipo: { type: string, enum: [ASESOR, MIEMBRO_JURADO] }
+                miembro_id: { type: string, format: uuid }
+                justificacion: { type: string, minLength: 20 }
+      responses:
+        "201": { description: Solicitud registrada }
+  /titulacion/{id}/originalidad:
+    parameters: [ { $ref: "#/components/parameters/ExpedienteId" } ]
+    post:
+      tags: [Titulación]
+      summary: Registrar la verificación de originalidad del proyecto o de la tesis (FR-015, Art. 21)
+      description: |
+        Envía el documento al servicio de originalidad (simulado) y guarda el resultado y la
+        constancia en el expediente. Si el servicio no está disponible, el resultado queda
+        pendiente y se reintenta con /documentos/{id}/reintentar-verificacion.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [trabajo, documento_id]
+              properties:
+                trabajo: { type: string, enum: [PROYECTO_TESIS, TESIS] }
+                documento_id: { type: string, format: uuid, description: documento del proyecto o de la tesis }
+      responses:
+        "201":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Documento" }
+          description: Verificación registrada (o pendiente si el servicio no respondió)
+        "403": { $ref: "#/components/responses/Prohibido" }
+  /titulacion/{id}/retiros:
+    parameters: [ { $ref: "#/components/parameters/ExpedienteId" } ]
+    post:
+      tags: [Titulación]
+      summary: Registrar el retiro o cambio de situación de un integrante de una tesis grupal (Art. 23)
+      description: |
+        Solo registra el hecho para que la Facultad lo resuelva. El sistema no decide la
+        continuidad del trámite, no modifica los integrantes ni los subprocesos y no cambia
+        estados (spec, casos límite).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [integrante_id, motivo]
+              properties:
+                integrante_id: { type: string, format: uuid }
+                motivo: { type: string, minLength: 20 }
+                documento_id: { type: [string, "null"], format: uuid, description: sustento opcional }
+      responses:
+        "201":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RetiroIntegrante" }
+          description: Retiro registrado; pendiente de resolución de la Facultad
+        "403": { $ref: "#/components/responses/Prohibido" }
+  /titulacion/retiros/{id}/resolucion:
+    post:
+      tags: [Titulación]
+      summary: Registrar el documento de la resolución de la Facultad sobre un retiro
+      description: |
+        Adjunta la resolución (número, fecha y archivo) al retiro registrado. No aplica sus
+        consecuencias de forma automática: la continuidad del trámite y los cambios de
+        integrantes no se automatizan en esta versión.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [documento_id]
+              properties:
+                documento_id: { type: string, format: uuid }
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RetiroIntegrante" }
+          description: Resolución registrada
+        "403": { $ref: "#/components/responses/Prohibido" }
+
+  /titulacion/{id}/sustentaciones:
+    parameters: [ { $ref: "#/components/parameters/ExpedienteId" } ]
+    post:
+      tags: [Titulación]
+      summary: Programar sustentación en el subproceso SUSTENTACION (FR-017)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fecha_hora, lugar, preside_id]
+              properties:
+                fecha_hora: { type: string, format: date-time }
+                lugar: { type: string }
+                preside_id: { type: string, format: uuid }
+      responses:
+        "201":
+          description: Programada; incluye advertencias de Art. 35 y 38 si corresponde
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Sustentacion" }
+  /titulacion/sustentaciones/{id}/publicar:
+    post:
+      tags: [Titulación]
+      summary: Registrar la publicación (Art. 35)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Sustentacion" }
+          description: OK
+  /titulacion/sustentaciones/{id}/suspender:
+    post:
+      tags: [Titulación]
+      summary: Suspender por inasistencia justificada y reprogramar en 48 horas (Art. 37)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [motivo, nueva_fecha_hora]
+              properties:
+                motivo: { type: string }
+                nueva_fecha_hora: { type: string, format: date-time }
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Sustentacion" }
+          description: OK
+  /titulacion/sustentaciones/{id}/calificaciones:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [Titulación]
+      summary: Registrar la calificación del miembro de jurado autenticado (Art. 41)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [nota]
+              properties:
+                nota: { type: integer, minimum: 0, maximum: 20 }
+      responses:
+        "200": { description: Calificación registrada }
+  /titulacion/sustentaciones/{id}/cerrar:
+    post:
+      tags: [Titulación]
+      summary: El presidente cierra la calificación; se calcula nota final y resultado (FR-018, FR-019)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                con_observaciones: { type: boolean, default: false }
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Sustentacion" }
+          description: Cerrada
+        "409":
+          description: Faltan calificaciones de algún miembro
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problema" }
+
+  /titulacion/{id}/tramite-titulo:
+    parameters: [ { $ref: "#/components/parameters/ExpedienteId" } ]
+    post:
+      tags: [Titulación]
+      summary: El titulando inicia su trámite de título en el mismo expediente (US6); precarga requisitos conocidos
+      description: |
+        No crea un expediente ni un subproceso. El subproceso TRAMITE_TITULO de cada integrante se
+        crea en estado BORRADOR al concluir la sustentación (data-model.md §5.2). Este endpoint
+        toma el subproceso del integrante autenticado, precarga los requisitos ya conocidos y lo
+        devuelve, todavía en BORRADOR. Crear o iniciar el subproceso no aprueba ni confiere el
+        título: eso solo ocurre al registrar el acuerdo del Consejo Universitario (🔒).
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExpedienteDetalle" }
+          description: Trámite iniciado, en BORRADOR, con los requisitos conocidos precargados
+        "409":
+          description: El subproceso SUSTENTACION aún no concluye
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problema" }
+
+  /mesa-partes/pendientes:
+    get:
+      tags: [Mesa de Partes]
+      summary: Solicitudes en PENDIENTE_RECEPCION_FISICA del ámbito de la mesa de partes
+      description: |
+        Una fila por presentación pendiente: si dos subprocesos del mismo expediente esperan
+        recepción, aparecen por separado con su `subproceso_id`, que es el valor que se envía en
+        POST /mesa-partes/recepciones.
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ExpedienteResumen" }
+          description: OK
+  /mesa-partes/recepciones:
+    post:
+      tags: [Mesa de Partes]
+      summary: Registrar recepción física (FR-006a; solo rol MESA_PARTES)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [expediente_id, numero_expediente_oficial, fecha_oficial, constancia]
+              properties:
+                expediente_id: { type: string, format: uuid }
+                subproceso_id: { $ref: "#/components/schemas/SubprocesoRef" }
+                numero_expediente_oficial: { type: string }
+                fecha_oficial: { type: string, format: date-time }
+                constancia: { type: string, format: binary }
+      responses:
+        "201":
+          description: Recepción registrada; el expediente avanza y empiezan los plazos
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExpedienteDetalle" }
+        "403": { $ref: "#/components/responses/Prohibido" }
+        "409": { $ref: "#/components/responses/TransicionNoPermitida" }
+
+  /notificaciones:
+    get:
+      tags: [Notificaciones]
+      summary: Notificaciones del usuario autenticado
+      parameters:
+        - { name: no_leidas, in: query, schema: { type: boolean } }
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Notificacion" }
+          description: OK
+  /notificaciones/{id}/leer:
+    post:
+      tags: [Notificaciones]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204": { description: Marcada como leída }
+
+  /admin/usuarios:
+    get:
+      tags: [Administración]
+      responses: { "200": { description: Lista de usuarios con sus asignaciones de rol } }
+    post:
+      tags: [Administración]
+      responses: { "201": { description: Usuario creado } }
+  /admin/usuarios/{id}/roles:
+    post:
+      tags: [Administración]
+      summary: Asignar rol con ámbito (facultad o escuela)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { "201": { description: Rol asignado } }
+  /admin/asignaciones-rol/{id}/revocar:
+    post:
+      tags: [Administración]
+      summary: Revocar una asignación de rol
+      description: |
+        Marca la asignación como no vigente; no la elimina. Si es el rol activo de una sesión
+        abierta, la siguiente solicitud de esa sesión se rechaza. Queda en la auditoría.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AsignacionRol" }
+          description: Revocada
+        "403": { $ref: "#/components/responses/Prohibido" }
+  /admin/tareas/{tarea}/ultima-ejecucion:
+    get:
+      tags: [Administración]
+      summary: Última ejecución de una tarea periódica (research R7)
+      description: |
+        Devuelve la última ejecución registrada y la última exitosa. `advertencia` es verdadero si
+        la última ejecución exitosa supera el umbral de la tarea (3 horas para revisar-plazos; el
+        configurado para respaldar).
+      parameters:
+        - name: tarea
+          in: path
+          required: true
+          schema: { type: string, enum: [revisar-plazos, respaldar, restaurar] }
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ultima: { oneOf: [ { $ref: "#/components/schemas/EjecucionTarea" }, { type: "null" } ] }
+                  ultima_exitosa: { oneOf: [ { $ref: "#/components/schemas/EjecucionTarea" }, { type: "null" } ] }
+                  advertencia: { type: boolean }
+          description: OK
+        "403": { $ref: "#/components/responses/Prohibido" }
+  /admin/catalogos/{catalogo}:
+    parameters:
+      - name: catalogo
+        in: path
+        required: true
+        schema:
+          type: string
+          enum: [facultades, escuelas, requisitos, plazos, dias-no-laborables]
+    get:
+      tags: [Administración]
+      responses: { "200": { description: Elementos del catálogo } }
+    post:
+      tags: [Administración]
+      summary: Crear elemento; invalida la caché del catálogo (research R11)
+      responses: { "201": { description: Creado } }
+  /admin/catalogos/{catalogo}/{id}:
+    parameters:
+      - { name: catalogo, in: path, required: true, schema: { type: string } }
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      tags: [Administración]
+      responses: { "200": { description: Actualizado; no afecta a expedientes en curso } }
+  /auditoria:
+    get:
+      tags: [Auditoría]
+      summary: Consulta general de auditoría (ADMINISTRADOR)
+      parameters:
+        - { name: usuario, in: query, schema: { type: string, format: uuid } }
+        - { name: accion, in: query, schema: { type: string } }
+        - { name: desde, in: query, schema: { type: string, format: date } }
+        - { name: hasta, in: query, schema: { type: string, format: date } }
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/RegistroAuditoria" }
+          description: OK
+
+components:
+  parameters:
+    ExpedienteId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  responses:
+    NoAutenticado:
+      description: Sin sesión válida
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Problema" }
+    Prohibido:
+      description: El rol activo no tiene permiso o el expediente está fuera de su ámbito
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Problema" }
+    NoEncontrado:
+      description: No existe
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Problema" }
+    TransicionNoPermitida:
+      description: La acción no está permitida en el estado actual (p. ej. tercera ronda de observaciones)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Problema" }
+
+  schemas:
+    Procedimiento:
+      type: string
+      description: Solo dos procedimientos institucionales (FR-001, research R18)
+      enum: [BACHILLER, TITULACION_TESIS]
+    Subproceso:
+      type: string
+      description: Fases internas del procedimiento TITULACION_TESIS; no son procedimientos
+      enum: [PROYECTO, EJECUCION, SUSTENTACION, TRAMITE_TITULO]
+    SubprocesoRef:
+      type: [string, "null"]
+      format: uuid
+      description: |
+        Subproceso al que se aplica la acción (data-model.md §3, "Selección del subproceso").
+        Obligatorio cuando el expediente tiene más de un subproceso abierto del mismo tipo; hoy
+        solo ocurre con TRAMITE_TITULO en una tesis de dos integrantes (modelo provisional; spec,
+        aspecto 16). Si falta en ese caso, la API responde 400 con código SUBPROCESO_REQUERIDO.
+        En los demás casos puede omitirse y se usa el subproceso actual. Nunca se usa en BACHILLER.
+    SubprocesoResumen:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        tipo: { $ref: "#/components/schemas/Subproceso" }
+        estado: { type: string }
+        integrante: { type: [string, "null"], description: solo en TRAMITE_TITULO }
+        etapa_actual: { type: [string, "null"] }
+        etapa_actual_id: { type: [string, "null"], format: uuid }
+        vence: { type: [string, "null"], format: date-time }
+        vencida: { type: boolean, description: "calculada; no cambia el estado (FR-025)" }
+        iniciado_en: { type: [string, "null"], format: date-time }
+        concluido_en: { type: [string, "null"], format: date-time }
+    Rol:
+      type: string
+      enum: [ESTUDIANTE, DIRECTOR_ESCUELA, COMISION_DICTAMINADORA, DECANO, ASESOR, JURADO,
+             MESA_PARTES, PERSONAL_ADMINISTRATIVO, UNIDAD_CGT, ADMINISTRADOR]
+    ClaseDocumento:
+      type: string
+      enum: [REQUISITO, CONSTANCIA_RECEPCION, DICTAMEN, ACTO_ADMINISTRATIVO, RESOLUCION, ACTA]
+    TipoDecision:
+      type: string
+      description: |
+        Valor extensible (data-model.md §3, "Vocabulario extensible"): lo inscribe el procedimiento
+        del expediente; un valor no inscrito se rechaza con 400 TIPO_NO_REGISTRADO. Los ejemplos
+        son los valores que inscriben hoy bachiller y titulación (tabla de Decision en
+        data-model.md). El sentido de la decisión va en `resultado` (FAVORABLE | DESFAVORABLE), no
+        en el tipo.
+      examples: [DICTAMEN_COMISION, ACTO_FACULTAD, CONFORMIDAD_UNIDAD_CGT, ACUERDO_CONSEJO_UNIVERSITARIO,
+                 NOMINACION_JURADO, DICTAMEN_JURADO_PROYECTO, INSCRIPCION_PROYECTO,
+                 DICTAMEN_JURADO_TESIS, APROBACION_SUSTENTACION, RESOLUCION_CAMBIO]
+    AsignacionRol:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        rol: { $ref: "#/components/schemas/Rol" }
+        facultad: { type: [string, "null"] }
+        escuela: { type: [string, "null"] }
+    Sesion:
+      type: object
+      properties:
+        usuario:
+          type: object
+          properties:
+            id: { type: string, format: uuid }
+            nombre_completo: { type: string }
+        asignaciones:
+          type: array
+          items: { $ref: "#/components/schemas/AsignacionRol" }
+        rol_activo: { $ref: "#/components/schemas/AsignacionRol" }
+    ExpedienteResumen:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        codigo: { type: string, examples: [BAC-2026-000123, TIT-2026-000045] }
+        numero_expediente_oficial: { type: [string, "null"] }
+        procedimiento: { $ref: "#/components/schemas/Procedimiento" }
+        estado: { type: string, description: en TITULACION_TESIS es el estado general de la fase }
+        subproceso_actual:
+          oneOf: [ { $ref: "#/components/schemas/Subproceso" }, { type: "null" } ]
+        subproceso_id:
+          type: [string, "null"]
+          format: uuid
+          description: |
+            En la bandeja y en los pendientes de Mesa de Partes, el subproceso al que corresponde la
+            fila; `etapa_actual`, `vence` y `vencida` son los de ese subproceso. Nulo en BACHILLER.
+        integrante: { type: [string, "null"], description: integrante del subproceso de la fila, si lo tiene }
+        integrantes: { type: array, items: { type: string } }
+        escuela: { type: string }
+        etapa_actual: { type: [string, "null"] }
+        vence: { type: [string, "null"], format: date-time }
+        vencida: { type: boolean, description: "calculada: la etapa actual pasó su vencimiento; no cambia el estado (FR-025)" }
+    ExpedienteDetalle:
+      allOf:
+        - $ref: "#/components/schemas/ExpedienteResumen"
+        - type: object
+          properties:
+            subprocesos:
+              type: array
+              description: solo en TITULACION_TESIS
+              items: { $ref: "#/components/schemas/SubprocesoResumen" }
+            alertas_plazo:
+              type: array
+              items: { $ref: "#/components/schemas/AlertaPlazo" }
+            etapas:
+              type: array
+              items: { $ref: "#/components/schemas/Etapa" }
+            requisitos:
+              type: array
+              items:
+                type: object
+                properties:
+                  codigo: { type: string }
+                  descripcion: { type: string }
+                  articulo: { type: string }
+                  obligatorio: { type: boolean }
+                  cumplido: { type: boolean }
+                  documento: { oneOf: [ { $ref: "#/components/schemas/Documento" }, { type: "null" } ] }
+            observaciones_pendientes:
+              type: array
+              items: { $ref: "#/components/schemas/Observacion" }
+            acciones_disponibles:
+              type: array
+              description: Acciones que el rol activo puede ejecutar ahora (FR-003)
+              items:
+                type: object
+                properties:
+                  accion: { type: string }
+                  etiqueta: { type: string }
+                  subproceso_id: { type: [string, "null"], format: uuid, description: valor que se envía con la acción }
+            recepciones:
+              type: array
+              items: { $ref: "#/components/schemas/RecepcionFisica" }
+            avisos_normativos:
+              type: array
+              description: Aspectos pendientes de validación que afectan a este expediente
+              items: { type: string }
+    Etapa:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        subproceso_id: { type: [string, "null"], format: uuid }
+        codigo: { type: string }
+        nombre: { type: string }
+        subproceso:
+          oneOf: [ { $ref: "#/components/schemas/Subproceso" }, { type: "null" } ]
+        rol_responsable: { $ref: "#/components/schemas/Rol" }
+        estado:
+          type: string
+          enum: [PENDIENTE, EN_CURSO, OBSERVADA, COMPLETADA, ANULADA]
+          description: solo cambia por acciones de usuarios autorizados; nunca por la revisión de plazos
+        inicio: { type: [string, "null"], format: date-time }
+        vence: { type: [string, "null"], format: date-time }
+        vencida: { type: boolean, description: "calculada: vence < ahora y estado no es COMPLETADA ni ANULADA" }
+        completada_en: { type: [string, "null"], format: date-time }
+    AlertaPlazo:
+      type: object
+      description: Registrada por la revisión periódica de plazos (research R7); no altera estados
+      properties:
+        tipo:
+          type: string
+          description: genéricos del núcleo (POR_VENCER, VENCIDO) o inscritos por el procedimiento (data-model.md §3, "Vocabulario extensible")
+          examples: [POR_VENCER, VENCIDO, INICIO_TITULO_FUERA_PLAZO, CADUCIDAD_TITULO_PROXIMA]
+        etapa: { type: [string, "null"] }
+        subproceso: { oneOf: [ { $ref: "#/components/schemas/Subproceso" }, { type: "null" } ] }
+        subproceso_id: { type: [string, "null"], format: uuid }
+        vence: { type: string, format: date-time }
+        detectada_en: { type: string, format: date-time }
+    EjecucionTarea:
+      type: object
+      properties:
+        tarea: { type: string, enum: [REVISAR_PLAZOS, RESPALDAR, RESTAURAR] }
+        inicio: { type: string, format: date-time }
+        fin: { type: [string, "null"], format: date-time }
+        estado: { type: string, enum: [EXITOSA, FALLIDA, OMITIDA_EN_CURSO] }
+        alertas_registradas: { type: [integer, "null"] }
+        notificaciones_creadas: { type: [integer, "null"] }
+        detalle:
+          type: [object, "null"]
+          description: |
+            En RESTAURAR (research R16): respaldo usado, si hubo sobrescritura confirmada, base
+            previa conservada y conciliación de la auditoría.
+          properties:
+            respaldo: { type: string }
+            sobrescritura_confirmada: { type: boolean }
+            base_previa: { type: [string, "null"] }
+            auditoria_del_respaldo: { type: integer }
+            auditoria_reincorporada: { type: integer }
+            referencias_sin_entidad: { type: integer }
+        error: { type: [string, "null"] }
+    RetiroIntegrante:
+      type: object
+      description: Registro del retiro de un integrante; no decide la continuidad (Art. 23)
+      properties:
+        id: { type: string, format: uuid }
+        integrante_id: { type: string, format: uuid }
+        motivo: { type: string }
+        registrado_en: { type: string, format: date-time }
+        estado: { type: string, enum: [PENDIENTE_RESOLUCION, RESOLUCION_REGISTRADA] }
+        resolucion: { oneOf: [ { $ref: "#/components/schemas/Documento" }, { type: "null" } ] }
+    RecepcionFisica:
+      type: object
+      properties:
+        subproceso_id: { type: [string, "null"], format: uuid }
+        numero_expediente_oficial: { type: string }
+        fecha_oficial: { type: string, format: date-time }
+        tramite: { type: string, description: "valor inscrito por el procedimiento (data-model.md §3, \"Vocabulario extensible\")", examples: [SOLICITUD_BACHILLER, PROYECTO_TESIS, SOLICITUD_TITULO] }
+        constancia_id: { type: string, format: uuid }
+        registrado_por: { type: string }
+    Documento:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        clase: { $ref: "#/components/schemas/ClaseDocumento" }
+        subproceso_id: { type: [string, "null"], format: uuid }
+        tipo_requisito: { type: [string, "null"] }
+        nombre_archivo: { type: [string, "null"] }
+        numero: { type: [string, "null"] }
+        fecha_emision: { type: [string, "null"], format: date }
+        verificacion_externa: { type: [string, "null"], enum: [PENDIENTE, VERIFICADO, RECHAZADO, NO_DISPONIBLE, null] }
+        subido_en: { type: string, format: date-time }
+    Observacion:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        etapa: { type: string }
+        subproceso_id: { type: [string, "null"], format: uuid }
+        ronda: { type: integer }
+        texto: { type: string }
+        estado: { type: string, enum: [PENDIENTE, LEVANTADA] }
+        plazo_levantamiento: { type: [string, "null"], format: date-time }
+    Jurado:
+      type: object
+      properties:
+        miembros:
+          type: array
+          items:
+            type: object
+            properties:
+              docente_id: { type: string, format: uuid }
+              nombre: { type: string }
+              cargo: { type: string, enum: [PRESIDENTE, MIEMBRO] }
+              es_asesor: { type: boolean }
+        presidente_sugerido_id: { type: [string, "null"], format: uuid }
+    Sustentacion:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        intento: { type: integer, enum: [1, 2] }
+        fecha_hora: { type: string, format: date-time }
+        lugar: { type: string }
+        estado: { type: string, enum: [PROGRAMADA, SUSPENDIDA, REALIZADA] }
+        calificaciones_registradas: { type: integer }
+        nota_final: { type: [integer, "null"], minimum: 0, maximum: 20 }
+        resultado:
+          type: [string, "null"]
+          enum: [DESAPROBADO, APROBADO, APROBADO_MENCION_HONROSA, APROBADO_EXCELENCIA, null]
+        con_observaciones: { type: boolean }
+        advertencias: { type: array, items: { type: string } }
+    Notificacion:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        tipo:
+          type: string
+          description: genéricos del núcleo (ETAPA_ASIGNADA, OBSERVACION, POR_VENCER, VENCIDO, DECISION) o inscritos por el procedimiento (data-model.md §3, "Vocabulario extensible")
+          examples: [ETAPA_ASIGNADA, OBSERVACION, POR_VENCER, VENCIDO, DECISION, RETIRO_INTEGRANTE]
+        mensaje: { type: string }
+        expediente_id: { type: [string, "null"], format: uuid }
+        creada_en: { type: string, format: date-time }
+        leida_en: { type: [string, "null"], format: date-time }
+    RegistroAuditoria:
+      type: object
+      properties:
+        fecha_hora: { type: string, format: date-time }
+        id: { type: string, format: uuid }
+        usuario: { type: [string, "null"], description: identificador; se conserva aunque la cuenta no exista en una base restaurada (research R10, R16) }
+        rol_activo: { type: [string, "null"] }
+        accion: { type: string }
+        entidad: { type: string }
+        entidad_id: { type: string }
+        resumen: { type: object, additionalProperties: true }
+    Problema:
+      type: object
+      required: [codigo, mensaje]
+      properties:
+        codigo: { type: string, examples: [TRANSICION_NO_PERMITIDA, MAXIMO_RONDAS_OBSERVACION, SUBPROCESO_REQUERIDO, SOLICITUD_CAMBIO_REQUERIDA, MANEJADOR_NO_REGISTRADO, VERIFICADOR_NO_REGISTRADO, PROCEDIMIENTO_NO_REGISTRADO, TIPO_NO_REGISTRADO] }
+        mensaje: { type: string, description: Mensaje claro para el usuario (FR-032) }
+    ProblemaValidacion:
+      allOf:
+        - $ref: "#/components/schemas/Problema"
+        - type: object
+          properties:
+            campos:
+              type: object
+              additionalProperties:
+                type: array
+                items: { type: string }
+              description: Mensajes por campo o por código de requisito faltante

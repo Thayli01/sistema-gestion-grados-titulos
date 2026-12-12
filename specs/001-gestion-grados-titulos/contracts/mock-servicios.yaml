@@ -1,0 +1,170 @@
+openapi: 3.1.0
+info:
+  title: Servicios externos simulados (Mock APIs) - UNSCH
+  version: 0.1.0
+  description: |
+    Contrato de los seis servicios externos simulados (Constitución, Principio IV; research R12).
+    Devuelven solo datos ficticios. Cada servicio tiene en el backend un puerto de la
+    arquitectura hexagonal (interfaz interna, no un puerto de red) y un adaptador HTTP.
+    Conectar un sistema real no consiste en cambiar la URL base: exige un adaptador propio, con
+    su mapeo de datos, autenticación, manejo de errores y pruebas, según el contrato de
+    integración que defina la institución. La dirección, el puerto de red, el protocolo y el
+    formato del servicio real pueden ser distintos de los de este servicio simulado. Lo que se
+    mantiene desacoplado es el dominio de negocio: depende solo de la interfaz interna que
+    implementa cada adaptador, nunca de los detalles técnicos del servicio externo.
+    Autenticación de este servicio simulado: cabecera X-Api-Key con un valor de entorno; la de
+    cada servicio real la define su contrato de integración.
+    Para probar fallos, cualquier recurso acepta ?simular_error=503 o ?simular_demora_ms=N.
+servers:
+  - url: http://mock-servicios:8001/mock/v1
+
+paths:
+  /registro-academico/estudiantes/{codigo}:
+    get:
+      summary: Situación académica del egresado (Art. 8–10)
+      parameters:
+        - { name: codigo, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  codigo: { type: string }
+                  dni: { type: string }
+                  escuela_codigo: { type: string }
+                  estudios_aprobados: { type: boolean }
+                  creditos_aprobados: { type: integer }
+                  creditos_requeridos: { type: integer }
+                  curso_trabajo_investigacion_aprobado: { type: boolean }
+                  anio_primera_matricula: { type: integer }
+                  anio_culminacion: { type: [integer, "null"] }
+                  grado_bachiller:
+                    type: object
+                    description: Grado de bachiller otorgado por la UNSCH; lo usa la verificación del proyecto de tesis (US3)
+                    properties:
+                      obtenido: { type: boolean }
+                      fecha_otorgamiento: { type: [string, "null"], format: date }
+                      resolucion: { type: [string, "null"] }
+                  idioma:
+                    type: object
+                    properties:
+                      acreditado: { type: boolean }
+                      fuente: { type: string, enum: [INDI, ESCUELA, NINGUNA] }
+                      idioma: { type: string }
+          description: OK
+        "404": { description: Estudiante no existe }
+        "503": { description: Servicio no disponible }
+
+  /pagos/recibos/{numero}:
+    get:
+      summary: Verificar un recibo de pago por concepto
+      parameters:
+        - { name: numero, in: path, required: true, schema: { type: string } }
+        - { name: concepto, in: query, required: true, schema: { type: string, enum: [GRADO_BACHILLER, PROYECTO_TESIS, REVISION_TESIS, SUSTENTACION, TITULO_PROFESIONAL] } }
+        - { name: dni, in: query, required: true, schema: { type: string } }
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  numero: { type: string }
+                  valido: { type: boolean }
+                  concepto: { type: string }
+                  monto: { type: number }
+                  fecha_pago: { type: string, format: date }
+                  motivo_rechazo: { type: [string, "null"] }
+          description: OK
+
+  /personal/docentes/{dni}:
+    get:
+      summary: Condición, categoría y antigüedad del docente (Art. 15 b, 20, 32)
+      parameters:
+        - { name: dni, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  dni: { type: string }
+                  facultad_codigo: { type: string }
+                  condicion: { type: string, enum: [NOMBRADO, CONTRATADO] }
+                  categoria: { type: string }
+                  fecha_ingreso: { type: string, format: date }
+                  contrato_ininterrumpido_desde: { type: [string, "null"], format: date }
+          description: OK
+        "404": { description: Docente no existe }
+
+  /registro-nacional/grados:
+    get:
+      summary: Consultar inscripción del grado de bachiller (requisito g del Art. 73)
+      parameters:
+        - { name: dni, in: query, required: true, schema: { type: string } }
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  dni: { type: string }
+                  inscrito: { type: boolean }
+                  grado: { type: [string, "null"] }
+                  fecha_inscripcion: { type: [string, "null"], format: date }
+          description: OK
+
+  /originalidad/analisis:
+    post:
+      summary: Solicitar verificación de originalidad (Art. 21; requisito l del Art. 73)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [archivo, tipo_trabajo]
+              properties:
+                archivo: { type: string, format: binary }
+                tipo_trabajo: { type: string, enum: [PROYECTO_TESIS, TESIS] }
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  analisis_id: { type: string }
+                  porcentaje_similitud: { type: number, minimum: 0, maximum: 100 }
+                  constancia_url: { type: string, format: uri }
+          description: OK
+
+  /repositorio/tesis:
+    post:
+      summary: Registrar la tesis aprobada y obtener su URL (Disposición Novena)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [titulo, autores_dni, escuela_codigo, fecha_sustentacion]
+              properties:
+                titulo: { type: string }
+                autores_dni: { type: array, minItems: 1, maxItems: 2, items: { type: string } }
+                escuela_codigo: { type: string }
+                fecha_sustentacion: { type: string, format: date }
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  handle: { type: string }
+                  url: { type: string, format: uri }
+          description: Registrada
