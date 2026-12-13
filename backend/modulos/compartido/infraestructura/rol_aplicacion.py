@@ -20,6 +20,13 @@ import re
 from typing import Any
 
 TABLAS_SOLO_INSERCION = ("auditoria_registro",)
+# Objetos con privilegios menores que los generales (research R11, T030). La versión de la caché
+# de catálogos solo se consulta e incrementa: sin DELETE, la versión no vuelve a 0; sin UPDATE
+# sobre la secuencia (setval), sus valores no se repiten. USAGE basta para nextval.
+PRIVILEGIOS_RESTRINGIDOS = {
+    "catalogos_version_cache": ("TABLE", "SELECT, INSERT, UPDATE"),
+    "catalogos_version_cache_seq": ("SEQUENCE", "USAGE"),
+}
 TRIGGER_SIN_VACIAR = "auditoria_registro_sin_vaciar"
 FUNCION_SOLO_INSERCION = "auditoria_registro_solo_insercion"
 NOMBRE_VALIDO = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
@@ -91,6 +98,12 @@ def aplicar_privilegios(cursor: Any, rol: str) -> list[str]:
     cursor.execute(f"GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO {r}")
     cursor.execute(f"REVOKE ALL ON django_migrations FROM {r}")
     cursor.execute(f"GRANT SELECT ON django_migrations TO {r}")
+
+    for objeto, (tipo, privilegios) in PRIVILEGIOS_RESTRINGIDOS.items():
+        cursor.execute("SELECT to_regclass(%s)", [objeto])
+        if cursor.fetchone()[0] is not None:  # existe solo tras la migración que lo crea
+            cursor.execute(f"REVOKE ALL ON {tipo} {_q(objeto)} FROM {r}, PUBLIC")
+            cursor.execute(f"GRANT {privilegios} ON {tipo} {_q(objeto)} TO {r}")
 
     reparadas: list[str] = []
     for tabla in TABLAS_SOLO_INSERCION:

@@ -10,6 +10,8 @@ import os
 from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
+from redis.backoff import NoBackoff
+from redis.retry import Retry
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
@@ -152,8 +154,25 @@ X_FRAME_OPTIONS = "DENY"
 SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_REFERRER_POLICY = "same-origin"
 
-# Redis: solo caché de catálogos (Principio VI; research R11). Se configura en T030.
+# Redis: solo caché de catálogos (Principio VI; research R11; T030). Ninguna otra parte del
+# sistema usa la caché: las sesiones van en PostgreSQL. Tiempos de espera cortos y sin
+# reintentos, para que una caída de Redis no retrase las solicitudes: los catálogos se leen
+# entonces de PostgreSQL (catalogos/infraestructura/cache.py).
 REDIS_URL = variable("REDIS_URL", "redis://localhost:6379/0")
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": REDIS_URL,
+        "TIMEOUT": 3600,  # TTL por defecto; el servicio de catálogos lo fija en cada clave
+        "KEY_PREFIX": "gt",
+        "OPTIONS": {
+            "socket_connect_timeout": 0.5,
+            "socket_timeout": 0.5,
+            "retry_on_timeout": False,
+            "retry": Retry(NoBackoff(), 0),
+        },
+    }
+}
 
 # Almacenamiento de documentos (research R9): "local" o "s3". Los adaptadores se crean en T026.
 STORAGE_BACKEND = variable("STORAGE_BACKEND", "local")

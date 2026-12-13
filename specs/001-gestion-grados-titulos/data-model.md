@@ -88,6 +88,14 @@ cada facultad" del Art. 14 (spec, aspecto 12).
 | escuela | FK EscuelaProfesional ? | vacío = aplica a todas; valor = ajuste por escuela (Art. 1) |
 | vigente | booleano | |
 
+**Requisitos que aplican a una escuela** (regla actual de T030, `ServicioCatalogos.requisitos`):
+los requisitos generales vigentes, más los vigentes de la escuela; un requisito vigente de la
+escuela reemplaza al general con el mismo `codigo`. Un requisito no vigente se ignora, como si no
+existiera: si la escuela tiene uno no vigente y el general está vigente, aplica el general.
+**Pendiente**: el modelo no define cómo una escuela excluye un requisito general (Art. 1 solo
+dice que cada programa puede tener su propio reglamento). No se decide por suposición; si se
+necesita, se resolverá con la administración de catálogos.
+
 ### ParametroPlazo
 `ParametroPlazo(codigo, descripcion, articulo, cantidad, unidad: DIAS_HABILES | HORAS | MESES,
 escuela FK ?)`. Ejemplos: `BAC_COMISION=5 DIAS_HABILES (Art. 11)`, `PROY_JURADO_DICTAMEN=15`,
@@ -104,6 +112,12 @@ elige por suposición.
 `DiaNoLaborable(fecha único, descripcion, alcance: NACIONAL | REGIONAL | INSTITUCIONAL)`.
 
 Todos los catálogos se guardan en caché (research R11) y se invalidan al modificarse.
+
+### VersionCacheCatalogo
+`VersionCacheCatalogo(catalogo PK texto, version entero)`, tabla `catalogos_version_cache`, y la
+secuencia `catalogos_version_cache_seq`. Es la versión de la caché de cada catálogo, compartida
+por todas las réplicas (research R11). Invalidar un catálogo es asignarle un valor nuevo de la
+secuencia, en la misma transacción que la modificación. No contiene datos de negocio.
 
 ## 3. Núcleo de expedientes [expedientes]
 

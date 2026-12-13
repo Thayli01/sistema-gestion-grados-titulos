@@ -314,6 +314,22 @@ servicios simulados) siguen definidos aquí y no en la Constitución.
   parámetros de plazos y días no laborables. TTL de 1 hora; invalidación explícita al modificar el
   catálogo correspondiente. No se guardan expedientes, documentos ni datos personales. Las
   sesiones se guardan en PostgreSQL, no en Redis.
+- **Coherencia entre réplicas** (T030): la clave incluye una versión por catálogo guardada en
+  PostgreSQL (`catalogos:<catalogo>:v<versión>`, tabla `catalogos_version_cache`). Cada
+  lectura consulta primero la versión (una fila por clave primaria) y después Redis. Invalidar
+  es asignar a la versión un valor nuevo de una secuencia, en la misma transacción que la
+  modificación y después de ella. Así:
+  - una lectura que empezó antes de una modificación guarda los datos antiguos bajo la versión
+    anterior, que ya nadie lee;
+  - la invalidación no se pierde si Redis no responde ni si la réplica se reinicia, y no hay
+    invalidaciones pendientes en memoria;
+  - si la transacción se revierte, la versión también, y el valor de la secuencia no se
+    reutiliza.
+  Borrar la clave anterior solo libera memoria; si falla, la elimina el TTL. Los cambios con SQL
+  directo se invalidan con `manage.py invalidar_cache_catalogos`.
+  El rol de la aplicación (R10) solo tiene SELECT, INSERT y UPDATE sobre
+  `catalogos_version_cache` y USAGE sobre su secuencia (`preparar_rol_aplicacion`): no puede
+  borrar versiones ni reiniciar la secuencia con `setval`.
 - **Rationale**: cumple TTL + invalidación y evita guardar información sensible en caché. Si
   Redis no está disponible, el sistema sigue funcionando leyendo de PostgreSQL.
 - **Alternatives considered**: sesiones en Redis (son datos sensibles; contradice el Principio VI

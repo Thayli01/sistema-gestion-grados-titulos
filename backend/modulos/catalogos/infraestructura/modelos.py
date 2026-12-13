@@ -3,9 +3,39 @@
 `catalogos` usa capas ligeras (research R2): estos modelos son la definición de los catálogos.
 """
 
+from typing import Any
+
 from django.core.validators import MinValueValidator
 from django.db import models
 from django.db.models import Q
+
+
+class CatalogoQuerySet(models.QuerySet):
+    """Las operaciones masivas no envían `post_save` ni `post_delete`: invalidan la caché del
+    catálogo explícitamente (T030; research R11)."""
+
+    def _invalidar(self) -> None:
+        from .invalidacion import catalogo_de, invalidar
+
+        invalidar([catalogo_de(self.model)])
+
+    def update(self, **kwargs: Any) -> int:
+        filas = super().update(**kwargs)
+        self._invalidar()
+        return filas
+
+    def bulk_create(self, *args: Any, **kwargs: Any) -> list[Any]:
+        objetos = super().bulk_create(*args, **kwargs)
+        self._invalidar()
+        return objetos
+
+    def bulk_update(self, *args: Any, **kwargs: Any) -> int:
+        filas = super().bulk_update(*args, **kwargs)
+        self._invalidar()
+        return filas
+
+
+CatalogoManager = models.Manager.from_queryset(CatalogoQuerySet)
 
 
 class Procedimiento(models.TextChoices):
@@ -52,6 +82,8 @@ class Facultad(models.Model):
     nombre = models.CharField(max_length=200)
     activa = models.BooleanField(default=True)
 
+    objects = CatalogoManager()
+
     class Meta:
         db_table = "catalogos_facultad"
         ordering = ["nombre"]
@@ -68,6 +100,8 @@ class EscuelaProfesional(models.Model):
     # "Determinación de cada facultad" del Art. 14 (spec, aspecto 12).
     permite_tesis_grupal = models.BooleanField(default=False)
     activa = models.BooleanField(default=True)
+
+    objects = CatalogoManager()
 
     class Meta:
         db_table = "catalogos_escuela_profesional"
@@ -93,6 +127,8 @@ class TipoRequisito(models.Model):
         EscuelaProfesional, on_delete=models.PROTECT, null=True, blank=True
     )
     vigente = models.BooleanField(default=True)
+
+    objects = CatalogoManager()
 
     class Meta:
         db_table = "catalogos_tipo_requisito"
@@ -128,6 +164,8 @@ class ParametroPlazo(models.Model):
         EscuelaProfesional, on_delete=models.PROTECT, null=True, blank=True
     )
 
+    objects = CatalogoManager()
+
     class Meta:
         db_table = "catalogos_parametro_plazo"
         constraints = [
@@ -155,9 +193,26 @@ class DiaNoLaborable(models.Model):
     descripcion = models.CharField(max_length=200)
     alcance = models.CharField(max_length=20, choices=AlcanceDiaNoLaborable.choices)
 
+    objects = CatalogoManager()
+
     class Meta:
         db_table = "catalogos_dia_no_laborable"
         ordering = ["fecha"]
 
     def __str__(self) -> str:
         return f"{self.fecha} {self.descripcion}"
+
+
+class VersionCacheCatalogo(models.Model):
+    """Versión de la caché de cada catálogo (T030; research R11). Compartida por las réplicas y
+    persistente: invalidar es dar a la fila un valor nuevo de `catalogos_version_cache_seq`
+    (`versiones.py`). No es un catálogo: no usa `CatalogoManager` ni invalida."""
+
+    catalogo = models.CharField(max_length=40, primary_key=True)
+    version = models.BigIntegerField()
+
+    class Meta:
+        db_table = "catalogos_version_cache"
+
+    def __str__(self) -> str:
+        return f"{self.catalogo}=v{self.version}"

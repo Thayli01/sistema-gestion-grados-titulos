@@ -47,6 +47,22 @@ def test_crea_el_rol_con_login_sin_privilegios_y_clave_scram(credenciales, capsy
     assert f"Rol {ROL} actualizado." in capsys.readouterr().out
 
 
+def test_version_de_cache_de_catalogos_solo_se_consulta_e_incrementa(credenciales) -> None:
+    call_command("preparar_rol_aplicacion")
+    tabla = "catalogos_version_cache"
+    secuencia = "catalogos_version_cache_seq"
+    privilegios_tabla = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES",
+                         "TRIGGER")
+    assert [
+        consultar("SELECT has_table_privilege(%s, %s, %s)", [ROL, tabla, p])[0][0]
+        for p in privilegios_tabla
+    ] == [True, True, True, False, False, False, False]
+    assert [
+        consultar("SELECT has_sequence_privilege(%s, %s, %s)", [ROL, secuencia, p])[0][0]
+        for p in ("USAGE", "SELECT", "UPDATE")
+    ] == [True, False, False]
+
+
 @pytest.mark.parametrize("falta", ["POSTGRES_APP_USER", "POSTGRES_APP_PASSWORD"])
 def test_exige_las_credenciales_del_rol(credenciales, falta: str) -> None:
     setattr(credenciales, falta, "")
