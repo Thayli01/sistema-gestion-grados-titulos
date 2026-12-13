@@ -71,9 +71,12 @@ ACCIONES_POR_ROL: dict[Rol, frozenset[Accion]] = {
     Rol.MESA_PARTES: frozenset({
         Accion.CONSULTAR_EXPEDIENTE, Accion.REGISTRAR_RECEPCION_FISICA,
     }),
+    # REGISTRAR_DECISION (decisión del 2026-12-12, F4; research R4): registro documental de las
+    # decisiones de la autoridad competente, con su documento emitido; nunca las emite. Qué tipos
+    # registra y en qué estados lo indica cada procedimiento.
     Rol.PERSONAL_ADMINISTRATIVO: frozenset({
         Accion.CONSULTAR_EXPEDIENTE, Accion.REVISAR_DOCUMENTACION, Accion.REGISTRAR_OBSERVACION,
-        Accion.TRANSITAR_ETAPA,
+        Accion.REGISTRAR_DECISION, Accion.TRANSITAR_ETAPA,
     }),
     **{
         rol: frozenset({

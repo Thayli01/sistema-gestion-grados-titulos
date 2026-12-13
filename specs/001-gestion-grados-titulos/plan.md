@@ -90,7 +90,7 @@ usuarios concurrentes en picos; 2 procedimientos (bachiller; título por tesis c
 | V. Calidad y pruebas | Criterios de aceptación en spec.md; unitarias de dominio, integración y contrato; pruebas obligatorias de reglas de negocio e integraciones; CI obligatoria antes de integrar a la rama principal; porcentajes de cobertura como objetivos sujetos a evaluación: 90 % en `dominio/`, 80 % global en el backend y 70 % en el frontend (R13) | ✅ |
 | VI. Caché | Redis solo para catálogos, TTL de 1 h, invalidación al modificar, sin datos sensibles; el sistema funciona sin Redis; bloqueos de tareas en PostgreSQL, no en Redis (R7, R11) | ✅ |
 | VII. Despliegue | Docker Compose reproducible; GitHub Actions construye y prueba; configuración por entorno en `.env`; migraciones versionadas y verificadas en CI; archivos y base de datos persistentes entre despliegues, con respaldos externos ejecutados periódicamente por el servicio `programador` mediante el comando `respaldar`, registrados en `EjecucionTarea` y con restauración probada; la copia de documentos es acumulativa y la retención solo afecta a los volcados de la base, y `restaurar` se ejecuta en un contenedor de un solo uso (`restaurador`), se niega a sobrescribir una base con datos sin confirmación explícita y, al sobrescribir, conserva y reincorpora toda la auditoría, fallando de forma segura si no puede garantizarlo (R9, R16; frecuencia y retención provisionales); demostración pública en una VM con el mismo Docker Compose (R16, opción A); tareas periódicas sin Celery, con bloqueo y registro de ejecución, que no cambian estados (R7); varias réplicas del backend con el mismo Docker Compose (`--scale`), migraciones como paso aparte y `programador` de una sola réplica; los orquestadores solo se documentan, sin cambiar este principio (R19) | ✅ |
-| VIII. Trazabilidad normativa | Máquinas de estado con artículo de origen por etapa, requisito y plazo ([data-model.md](data-model.md) §5); los 16 aspectos pendientes de spec.md se muestran como avisos y no se resuelven en código | ✅ |
+| VIII. Trazabilidad normativa | Máquinas de estado con artículo de origen por etapa, requisito y plazo ([data-model.md](data-model.md) §5); los 17 aspectos pendientes de spec.md se muestran como avisos y no se resuelven en código | ✅ |
 | IX. Usabilidad y accesibilidad | Diseño adaptable; validación con mensajes claros (R14); meta WCAG 2.1 AA (R17) | ✅ |
 | X. Datos de demostración | Comando `cargar_demo` con datos generados; ningún dato real (quickstart) | ✅ |
 
@@ -165,7 +165,8 @@ backend/
 │   ├── identidad/               # usuarios, AsignacionRol, rol activo, permisos (R3, R4)
 │   ├── catalogos/               # facultades, escuelas, requisitos, plazos, días no laborables (CRUD ligero + caché)
 │   ├── expedientes/             # núcleo: Expediente, Subproceso, Etapa, Documento, Observacion, Decision, RecepcionFisica;
-│   │                            # puertos y registro de DefinicionProcedimiento, ManejadorDecision y VerificadorRequisito (R2)
+│   │                            # puertos y registro de DefinicionProcedimiento (con estados→etapas y efectos
+│   │                            # posteriores), ManejadorDecision, VerificadorRequisito y ParticipantesExpediente (R2)
 │   ├── bachiller/               # procedimiento 1: grado académico de bachiller
 │   ├── titulacion/              # procedimiento 2: título profesional mediante tesis (R18); estado general y orden de los subprocesos
 │   │   ├── proyecto/            #   subproceso: proyecto, asesor, jurado, observaciones, inscripción

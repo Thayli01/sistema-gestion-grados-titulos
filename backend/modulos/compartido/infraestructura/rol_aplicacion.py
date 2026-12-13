@@ -7,6 +7,8 @@ recibe el servicio `migrador` (docker-compose.yml).
 
 Privilegios del rol:
 - SELECT, INSERT, UPDATE y DELETE en las tablas del esquema `public`; nunca TRUNCATE.
+- Sin DELETE en las tablas con `PRIVILEGIOS_RESTRINGIDOS` (versión de la caché de catálogos y
+  núcleo de expedientes).
 - Solo SELECT en `django_migrations`.
 - En las tablas de solo inserción (la auditoría) y en todas sus particiones: solo SELECT e
   INSERT en la tabla particionada y ningún privilegio en las particiones.
@@ -23,9 +25,17 @@ TABLAS_SOLO_INSERCION = ("auditoria_registro",)
 # Objetos con privilegios menores que los generales (research R11, T030). La versión de la caché
 # de catálogos solo se consulta e incrementa: sin DELETE, la versión no vuelve a 0; sin UPDATE
 # sobre la secuencia (setval), sus valores no se repiten. USAGE basta para nextval.
+# Las tablas del núcleo de expedientes no se borran (data-model §3: los documentos se reemplazan
+# y las demás entidades se conservan): el rol de la aplicación no tiene DELETE sobre ellas (F4).
+TABLAS_EXPEDIENTES_SIN_BORRADO = (
+    "expedientes_expediente", "expedientes_contador", "expedientes_integrante",
+    "expedientes_subproceso", "expedientes_etapa", "expedientes_documento",
+    "expedientes_observacion", "expedientes_decision", "expedientes_recepcion_fisica",
+)
 PRIVILEGIOS_RESTRINGIDOS = {
     "catalogos_version_cache": ("TABLE", "SELECT, INSERT, UPDATE"),
     "catalogos_version_cache_seq": ("SEQUENCE", "USAGE"),
+    **{tabla: ("TABLE", "SELECT, INSERT, UPDATE") for tabla in TABLAS_EXPEDIENTES_SIN_BORRADO},
 }
 TRIGGER_SIN_VACIAR = "auditoria_registro_sin_vaciar"
 FUNCION_SOLO_INSERCION = "auditoria_registro_solo_insercion"

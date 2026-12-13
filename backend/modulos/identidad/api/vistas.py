@@ -11,6 +11,7 @@ from typing import Any
 
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
+from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import serializers, status
 from rest_framework.permissions import AllowAny
 from rest_framework.request import Request
@@ -50,6 +51,10 @@ def _asignacion(asignacion: Asignacion | None) -> dict[str, Any] | None:
     }
 
 
+# Esquema publicado (T022): las respuestas que documenta contracts/api-sistema.yaml.
+SESION = OpenApiResponse(description="Sesión: usuario, asignaciones y rol activo")
+
+
 def _sesion(estado: EstadoSesion) -> dict[str, Any]:
     return {
         "usuario": {
@@ -66,6 +71,10 @@ class LoginVista(APIView):
     authentication_classes = ()
     permission_classes = [AllowAny]
 
+    @extend_schema(
+        tags=["Autenticación"], request=CredencialesSerializer,
+        responses={200: SESION, 401: OpenApiResponse(description="Sin sesión válida")},
+    )
     def post(self, request: Request) -> Response:
         datos = CredencialesSerializer(data=request.data)
         datos.is_valid(raise_exception=True)
@@ -78,6 +87,10 @@ class LoginVista(APIView):
 class LogoutVista(APIView):
     permission_classes = [SoloSesion]
 
+    @extend_schema(
+        tags=["Autenticación"], request=None,
+        responses={204: OpenApiResponse(description="Sesión cerrada")},
+    )
     def post(self, request: Request) -> Response:
         caso(CerrarSesion, request._request).ejecutar()
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -87,6 +100,7 @@ class LogoutVista(APIView):
 class SesionVista(APIView):
     permission_classes = [SoloSesion]
 
+    @extend_schema(tags=["Autenticación"], responses={200: SESION})
     def get(self, request: Request) -> Response:
         return Response(_sesion(caso(ConsultarSesion, request._request).ejecutar()))
 
@@ -94,6 +108,10 @@ class SesionVista(APIView):
 class RolActivoVista(APIView):
     permission_classes = [SoloSesion]
 
+    @extend_schema(
+        tags=["Autenticación"], request=CambioRolSerializer,
+        responses={200: SESION, 403: OpenApiResponse(description="Asignación no vigente")},
+    )
     def put(self, request: Request) -> Response:
         datos = CambioRolSerializer(data=request.data)
         datos.is_valid(raise_exception=True)

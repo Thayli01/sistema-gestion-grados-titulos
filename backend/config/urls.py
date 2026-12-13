@@ -9,6 +9,7 @@ from django.urls import URLPattern, URLResolver, include, path
 
 urlpatterns_api_v1: list[URLPattern | URLResolver] = [
     path("", include("modulos.identidad.api.urls")),
+    path("", include("modulos.expedientes.api.urls")),
 ]
 
 urlpatterns = [

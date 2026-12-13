@@ -15,9 +15,11 @@ from rest_framework.views import exception_handler as manejador_drf
 
 from modulos.compartido.dominio.errores import (
     AccesoDenegado,
+    Conflicto,
     ErrorDominio,
     ExpedienteOcupado,
     NoAutenticado,
+    NoEncontrado,
     ReglaNegocioViolada,
     RequisitoFaltante,
     ServicioExternoNoDisponible,
@@ -29,6 +31,8 @@ ESTADO_POR_ERROR: list[tuple[type[ErrorDominio], int]] = [
     (RequisitoFaltante, status.HTTP_400_BAD_REQUEST),
     (NoAutenticado, status.HTTP_401_UNAUTHORIZED),
     (AccesoDenegado, status.HTTP_403_FORBIDDEN),
+    (NoEncontrado, status.HTTP_404_NOT_FOUND),
+    (Conflicto, status.HTTP_409_CONFLICT),
     (TransicionNoPermitida, status.HTTP_409_CONFLICT),
     (ExpedienteOcupado, status.HTTP_409_CONFLICT),
     (ServicioExternoNoDisponible, status.HTTP_503_SERVICE_UNAVAILABLE),

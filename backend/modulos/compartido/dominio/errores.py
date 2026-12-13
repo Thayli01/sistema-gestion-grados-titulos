@@ -65,3 +65,17 @@ class NoAutenticado(ErrorDominio):
     nunca indica si falló el usuario o la clave."""
 
     codigo_por_defecto = "NO_AUTENTICADO"
+
+
+class NoEncontrado(ErrorDominio):
+    """El recurso de la ruta no existe o no es visible para el usuario (NO_ENCONTRADO, 404)."""
+
+    codigo_por_defecto = "NO_ENCONTRADO"
+
+
+class Conflicto(ErrorDominio):
+    """La acción choca con el estado guardado (409): p. ej. OBSERVACIONES_PENDIENTES,
+    DECISION_DUPLICADA, RECEPCION_DUPLICADA, MANEJADOR_NO_REGISTRADO o
+    PROCEDIMIENTO_NO_REGISTRADO (contracts/api-sistema.yaml, catálogo de códigos)."""
+
+    codigo_por_defecto = "CONFLICTO"

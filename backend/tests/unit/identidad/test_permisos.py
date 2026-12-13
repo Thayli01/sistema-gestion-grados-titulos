@@ -117,3 +117,33 @@ def test_administracion_solo_administrador() -> None:
 
 def test_ambito_por_facultad_sin_facultad_asignada_no_accede() -> None:
     assert not puede(asignacion(Rol.DECANO), Accion.CONSULTAR_EXPEDIENTE, expediente())
+
+
+# --- T180: registro documental de decisiones por Personal administrativo (2026-12-12) ---------
+
+def test_personal_administrativo_registra_decisiones_en_su_facultad() -> None:
+    personal = asignacion(Rol.PERSONAL_ADMINISTRATIVO, facultad=FAC_A)
+    assert puede(personal, Accion.REGISTRAR_DECISION, expediente())
+    otra_facultad = asignacion(Rol.PERSONAL_ADMINISTRATIVO, facultad=FAC_B)
+    assert not puede(otra_facultad, Accion.REGISTRAR_DECISION, expediente())
+
+
+def test_personal_administrativo_sigue_sin_registrar_recepciones() -> None:
+    personal = asignacion(Rol.PERSONAL_ADMINISTRATIVO, facultad=FAC_A)
+    assert not puede(personal, Accion.REGISTRAR_RECEPCION_FISICA, expediente())
+
+
+def test_registrar_decision_no_cambia_otros_permisos() -> None:
+    """Solo se añadió REGISTRAR_DECISION a PERSONAL_ADMINISTRATIVO; el resto queda como en F2."""
+    assert ACCIONES_POR_ROL[Rol.PERSONAL_ADMINISTRATIVO] == {
+        Accion.CONSULTAR_EXPEDIENTE, Accion.REVISAR_DOCUMENTACION, Accion.REGISTRAR_OBSERVACION,
+        Accion.REGISTRAR_DECISION, Accion.TRANSITAR_ETAPA,
+    }
+    con_decision = {r for r in Rol if Accion.REGISTRAR_DECISION in ACCIONES_POR_ROL[r]}
+    assert con_decision == {
+        Rol.DIRECTOR_ESCUELA, Rol.COMISION_DICTAMINADORA, Rol.DECANO, Rol.ASESOR, Rol.JURADO,
+        Rol.UNIDAD_CGT, Rol.PERSONAL_ADMINISTRATIVO,
+    }
+    assert ACCIONES_POR_ROL[Rol.MESA_PARTES] == {
+        Accion.CONSULTAR_EXPEDIENTE, Accion.REGISTRAR_RECEPCION_FISICA,
+    }

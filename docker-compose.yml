@@ -128,9 +128,14 @@ services:
     <<: *backend-base
     profiles: ["mantenimiento"]
     command: ["sh", "-c", "python manage.py migrate && python manage.py preparar_rol_aplicacion"]
+    # La imagen solo copia backend/: el contrato de la API se monta para la prueba de contrato
+    # (tests/contract, T022) cuando se ejecuta pytest con este servicio.
+    volumes:
+      - ./specs/001-gestion-grados-titulos/contracts:/contratos:ro
     environment:
       <<: *backend-entorno
       DB_CONEXION: propietario
+      CONTRATO_API: /contratos/api-sistema.yaml
     depends_on:
       postgres:
         condition: service_healthy

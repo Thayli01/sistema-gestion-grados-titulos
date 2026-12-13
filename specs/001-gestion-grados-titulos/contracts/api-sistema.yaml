@@ -15,6 +15,34 @@ info:
     subproceso se serializan con un bloqueo de fila; si la espera supera el límite
     configurado, la API responde 409 con código EXPEDIENTE_OCUPADO, no guarda nada y la
     acción puede reintentarse.
+
+    Códigos de error del núcleo de expedientes (F4; data-model.md §3; research R2, R4, R5, R19).
+    Cada ruta indica cuáles puede devolver.
+    | Código | HTTP | Cuándo ocurre |
+    |---|---|---|
+    | DATOS_INVALIDOS | 400 | Un campo falta o no tiene el formato esperado (detalle en `campos`) |
+    | SUBPROCESO_REQUERIDO | 400 | El expediente tiene más de un subproceso abierto y no se envió `subproceso_id` |
+    | TIPO_NO_REGISTRADO | 400 | El tipo de decisión (u otro valor de vocabulario) no es genérico del núcleo ni lo inscribió el procedimiento del expediente |
+    | CAMPO_NO_ADMITIDO | 400 | Se envió un campo adicional (p. ej. `solicitud_cambio_id`) que el manejador del tipo no declara, o con un tipo sin manejador |
+    | SOLICITUD_CAMBIO_REQUERIDA | 400 | Decisión RESOLUCION_CAMBIO sin `solicitud_cambio_id` |
+    | DOCUMENTO_DECISION_INVALIDO | 400 | El documento de la decisión no es de una clase emitida, no tiene número y fecha, o no pertenece al expediente |
+    | REQUISITO_FALTANTE | 400 | Se intenta enviar sin todos los requisitos obligatorios (lista en `campos`) |
+    | ARCHIVO_FORMATO_NO_PERMITIDO, ARCHIVO_DEMASIADO_GRANDE | 400 | El archivo no es PDF, JPG o PNG, o supera el tamaño máximo |
+    | FECHA_OFICIAL_FUTURA | 400 | La fecha oficial de una recepción física es posterior al momento del registro |
+    | ACCESO_DENEGADO | 403 | El rol activo no tiene la acción, el expediente está fuera de su ámbito, el `subproceso_id` no pertenece al expediente o (estudiante) a sus subprocesos, o el procedimiento no admite que ese rol registre ese tipo de decisión |
+    | ROL_ACTIVO_REQUERIDO | 403 | La sesión tiene varias asignaciones y no eligió rol activo |
+    | NO_ENCONTRADO | 404 | El expediente, documento u observación de la ruta no existe (o no es visible para el usuario) |
+    | TRANSICION_NO_PERMITIDA | 409 | La acción no está definida en el estado actual (incluido el cambio de estado por otra solicitud simultánea) |
+    | OBSERVACIONES_PENDIENTES | 409 | Se intenta la transición de subsanación con observaciones PENDIENTE en la etapa |
+    | MAXIMO_RONDAS_OBSERVACION | 409 | La etapa ya tiene el máximo de rondas de observación que fija la máquina |
+    | OBSERVACION_YA_LEVANTADA | 409 | La observación ya está LEVANTADA |
+    | DECISION_DUPLICADA | 409 | Ya existe una decisión con la misma etapa, tipo y documento |
+    | RECEPCION_DUPLICADA | 409 | Ya existe una recepción con el mismo número oficial en el mismo año |
+    | PROCEDIMIENTO_NO_REGISTRADO | 409 | El procedimiento o el tipo de subproceso no tiene definición inscrita |
+    | MANEJADOR_NO_REGISTRADO | 409 | El tipo de decisión necesita un manejador del procedimiento que no está inscrito; no se guarda nada |
+    | VERIFICADOR_NO_REGISTRADO | 409 | No hay verificador inscrito para el requisito del documento; el documento no cambia |
+    | VERIFICACION_NO_APLICA | 409 | El documento no requiere verificación externa o ya está verificado |
+    | EXPEDIENTE_OCUPADO | 409 | Otra acción retiene el expediente más allá del límite de espera; no se guarda nada |
 servers:
   - url: /api/v1
 
@@ -157,6 +185,11 @@ paths:
                   resultados:
                     type: array
                     items: { $ref: "#/components/schemas/ExpedienteResumen" }
+        "400":
+          description: "DATOS_INVALIDOS: un filtro tiene un valor no válido (lista en `campos`)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProblemaValidacion" }
   /expedientes/{id}:
     parameters: [ { $ref: "#/components/parameters/ExpedienteId" } ]
     get:
@@ -189,16 +222,31 @@ paths:
               schema: { $ref: "#/components/schemas/ExpedienteDetalle" }
           description: Enviado
         "400":
-          description: Faltan requisitos obligatorios
+          description: |
+            REQUISITO_FALTANTE: faltan requisitos obligatorios (lista en `campos`).
+            SUBPROCESO_REQUERIDO: hay más de un subproceso abierto y falta `subproceso_id`.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ProblemaValidacion" }
-        "409": { $ref: "#/components/responses/TransicionNoPermitida" }
+        "403": { $ref: "#/components/responses/ProhibidoExpediente" }
+        "404": { $ref: "#/components/responses/ExpedienteNoEncontrado" }
+        "409":
+          description: |
+            TRANSICION_NO_PERMITIDA: el estado actual no admite el envío.
+            PROCEDIMIENTO_NO_REGISTRADO: el procedimiento o el subproceso no tiene definición inscrita.
+            EXPEDIENTE_OCUPADO: otra acción retiene el expediente; no se guarda nada.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problema" }
   /expedientes/{id}/documentos:
     parameters: [ { $ref: "#/components/parameters/ExpedienteId" } ]
     post:
       tags: [Expedientes]
       summary: Adjuntar copia digital de un requisito o un documento emitido
+      description: |
+        Un requisito cargado otra vez para el mismo `tipo_requisito` y subproceso crea una versión
+        nueva y reemplaza lógicamente a la anterior, que se conserva (data-model.md §3,
+        "Versiones"). Los documentos emitidos no se reemplazan.
       requestBody:
         required: true
         content:
@@ -224,7 +272,20 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ProblemaValidacion" }
-          description: Formato, tamaño o datos inválidos
+          description: |
+            ARCHIVO_FORMATO_NO_PERMITIDO o ARCHIVO_DEMASIADO_GRANDE: el archivo no es PDF, JPG o PNG,
+            o supera el tamaño máximo. DATOS_INVALIDOS: falta un campo obligatorio de la clase (por
+            ejemplo, número y fecha en un documento emitido) o el `tipo_requisito` no existe.
+            SUBPROCESO_REQUERIDO: hay más de un subproceso abierto y falta `subproceso_id`.
+        "403": { $ref: "#/components/responses/ProhibidoExpediente" }
+        "404": { $ref: "#/components/responses/ExpedienteNoEncontrado" }
+        "409":
+          description: |
+            TRANSICION_NO_PERMITIDA: el estado actual no admite cargar ese documento.
+            EXPEDIENTE_OCUPADO: otra acción retiene el expediente; no se guarda nada.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problema" }
         "503": { $ref: "#/components/responses/ServicioNoDisponible" }
   /documentos/{id}/archivo:
     get:
@@ -240,6 +301,7 @@ paths:
             image/jpeg: {}
             image/png: {}
         "403": { $ref: "#/components/responses/Prohibido" }
+        "404": { $ref: "#/components/responses/ExpedienteNoEncontrado" }
         "503": { $ref: "#/components/responses/ServicioNoDisponible" }
   /documentos/{id}/reintentar-verificacion:
     post:
@@ -258,11 +320,12 @@ paths:
               schema: { $ref: "#/components/schemas/Documento" }
           description: Verificación reintentada; el documento indica el resultado
         "403": { $ref: "#/components/responses/Prohibido" }
+        "404": { $ref: "#/components/responses/ExpedienteNoEncontrado" }
         "409":
           description: |
-            El documento no requiere verificación externa, ya está verificado o no hay un
-            verificador inscrito para su requisito (código VERIFICADOR_NO_REGISTRADO; el documento
-            no cambia; research R2)
+            VERIFICACION_NO_APLICA: el documento no requiere verificación externa o ya está
+            verificado. VERIFICADOR_NO_REGISTRADO: no hay un verificador inscrito para su
+            requisito; el documento no cambia (research R2).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problema" }
@@ -284,15 +347,40 @@ paths:
               properties:
                 accion: { type: string, examples: [DERIVAR_A_COMISION, ELEVAR_A_FACULTAD, REMITIR_A_JURADO, SUBSANAR] }
                 subproceso_id: { $ref: "#/components/schemas/SubprocesoRef" }
-                comentario: { type: string }
+                comentario:
+                  type: string
+                  maxLength: 2000
+                  description: |
+                    Opcional. Se acepta, pero no se almacena: ningún requisito ni entidad del
+                    data-model lo conserva, y la auditoría no guarda texto libre (research R10).
+                    La transición queda registrada en la auditoría (acción TRANSICION) con
+                    la acción, el estado anterior y el nuevo, la etapa, el subproceso, el
+                    usuario, el rol activo y la fecha-hora; el historial visible la muestra como
+                    "Cambio de estado". Las observaciones y su levantamiento sí conservan texto.
       responses:
         "200":
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ExpedienteDetalle" }
-          description: Transición ejecutada
-        "403": { $ref: "#/components/responses/Prohibido" }
-        "409": { $ref: "#/components/responses/TransicionNoPermitida" }
+          description: Transición ejecutada (con sus efectos posteriores, en la misma transacción)
+        "400":
+          description: |
+            DATOS_INVALIDOS: falta `accion`. SUBPROCESO_REQUERIDO: hay más de un subproceso abierto
+            y falta `subproceso_id`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProblemaValidacion" }
+        "403": { $ref: "#/components/responses/ProhibidoExpediente" }
+        "404": { $ref: "#/components/responses/ExpedienteNoEncontrado" }
+        "409":
+          description: |
+            TRANSICION_NO_PERMITIDA: la acción no está definida en el estado actual o la marca 🔒
+            exige registrarla como decisión. OBSERVACIONES_PENDIENTES: subsanación con observaciones
+            PENDIENTE en la etapa. PROCEDIMIENTO_NO_REGISTRADO: sin definición inscrita.
+            EXPEDIENTE_OCUPADO: otra acción retiene el expediente; no se guarda nada.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problema" }
   /expedientes/{id}/observaciones:
     parameters: [ { $ref: "#/components/parameters/ExpedienteId" } ]
     post:
@@ -319,7 +407,23 @@ paths:
                 type: array
                 items: { $ref: "#/components/schemas/Observacion" }
           description: Creadas
-        "409": { $ref: "#/components/responses/TransicionNoPermitida" }
+        "400":
+          description: |
+            DATOS_INVALIDOS: la lista está vacía o un texto está vacío. SUBPROCESO_REQUERIDO: hay más
+            de un subproceso abierto y falta `subproceso_id`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProblemaValidacion" }
+        "403": { $ref: "#/components/responses/ProhibidoExpediente" }
+        "404": { $ref: "#/components/responses/ExpedienteNoEncontrado" }
+        "409":
+          description: |
+            TRANSICION_NO_PERMITIDA: el estado actual no admite observaciones.
+            MAXIMO_RONDAS_OBSERVACION: la etapa ya tiene el máximo de rondas que fija la máquina.
+            EXPEDIENTE_OCUPADO: otra acción retiene el expediente; no se guarda nada.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problema" }
   /observaciones/{id}/levantar:
     post:
       tags: [Expedientes]
@@ -340,6 +444,20 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Observacion" }
           description: Levantada
+        "400":
+          description: "DATOS_INVALIDOS: el `documento_id` no existe o no pertenece al expediente."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProblemaValidacion" }
+        "403": { $ref: "#/components/responses/ProhibidoExpediente" }
+        "404": { $ref: "#/components/responses/ExpedienteNoEncontrado" }
+        "409":
+          description: |
+            OBSERVACION_YA_LEVANTADA: la observación ya está LEVANTADA.
+            EXPEDIENTE_OCUPADO: otra acción retiene el expediente; no se guarda nada.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problema" }
   /expedientes/{id}/decisiones:
     parameters: [ { $ref: "#/components/parameters/ExpedienteId" } ]
     post:
@@ -349,6 +467,9 @@ paths:
         Cada tipo de decisión corresponde a una transición 🔒 de data-model.md §5 (tabla de
         correspondencia en data-model.md, "Decision"). La nominación del jurado se registra con
         PUT /titulacion/{id}/jurado, que crea internamente la decisión NOMINACION_JURADO.
+        Es el registro documental de la decisión de la autoridad competente: el sistema no la
+        emite. El procedimiento indica qué roles pueden registrar cada tipo y en qué estados
+        (incluido PERSONAL_ADMINISTRATIVO para los actos de órganos colegiados; research R4).
       requestBody:
         required: true
         content:
@@ -374,21 +495,54 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ExpedienteDetalle" }
           description: Decisión registrada; el expediente avanza
-        "403": { $ref: "#/components/responses/Prohibido" }
+        "400":
+          description: |
+            TIPO_NO_REGISTRADO: el tipo no está inscrito por el procedimiento. CAMPO_NO_ADMITIDO:
+            campo adicional no declarado por el manejador del tipo. SOLICITUD_CAMBIO_REQUERIDA:
+            RESOLUCION_CAMBIO sin `solicitud_cambio_id`. DOCUMENTO_DECISION_INVALIDO: el documento
+            no es emitido, no tiene número y fecha, o es de otro expediente. SUBPROCESO_REQUERIDO:
+            hay más de un subproceso abierto y falta `subproceso_id`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProblemaValidacion" }
+        "403": { $ref: "#/components/responses/ProhibidoExpediente" }
+        "404": { $ref: "#/components/responses/ExpedienteNoEncontrado" }
         "409":
           description: |
-            Transición no permitida, el tipo necesita un manejador del procedimiento que no está
-            inscrito (código MANEJADOR_NO_REGISTRADO; no se guarda nada; research R2), o el
-            expediente está ocupado por otra acción simultánea (código EXPEDIENTE_OCUPADO; no se
-            guarda nada; research R19)
+            TRANSICION_NO_PERMITIDA: el tipo no se admite en el estado actual.
+            DECISION_DUPLICADA: ya existe la misma decisión (etapa, tipo y documento).
+            MANEJADOR_NO_REGISTRADO: el tipo necesita un manejador que no está inscrito.
+            PROCEDIMIENTO_NO_REGISTRADO: sin definición inscrita.
+            EXPEDIENTE_OCUPADO: otra acción simultánea retiene el expediente (research R19).
+            En todos los casos no se guarda nada (research R2, R19).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problema" }
+  /expedientes/{id}/historial:
+    parameters: [ { $ref: "#/components/parameters/ExpedienteId" } ]
+    get:
+      tags: [Expedientes]
+      summary: Historial visible del trámite (FR-003)
+      description: |
+        Eventos del trámite para quien puede consultar el expediente, incluido el estudiante sobre
+        su propio expediente (research R4). Sin datos técnicos ni de seguridad: no incluye el
+        resumen de auditoría, accesos denegados ni descargas. Al estudiante no le muestra quién
+        actuó, salvo él mismo.
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/EventoHistorial" }
+          description: OK
+        "403": { $ref: "#/components/responses/ProhibidoExpediente" }
+        "404": { $ref: "#/components/responses/ExpedienteNoEncontrado" }
   /expedientes/{id}/auditoria:
     parameters: [ { $ref: "#/components/parameters/ExpedienteId" } ]
     get:
       tags: [Auditoría]
-      summary: Historial auditado del expediente
+      summary: Auditoría técnica completa del expediente (exige CONSULTAR_AUDITORIA)
       responses:
         "200":
           content:
@@ -397,6 +551,8 @@ paths:
                 type: array
                 items: { $ref: "#/components/schemas/RegistroAuditoria" }
           description: OK
+        "403": { $ref: "#/components/responses/ProhibidoExpediente" }
+        "404": { $ref: "#/components/responses/ExpedienteNoEncontrado" }
 
   /bachiller/solicitudes:
     post:
@@ -723,10 +879,15 @@ paths:
                 type: array
                 items: { $ref: "#/components/schemas/ExpedienteResumen" }
           description: OK
+        "403": { $ref: "#/components/responses/ProhibidoExpediente" }
   /mesa-partes/recepciones:
     post:
       tags: [Mesa de Partes]
       summary: Registrar recepción física (FR-006a; solo rol MESA_PARTES)
+      description: |
+        El trámite recibido (`RecepcionFisica.tramite`) no se envía: se obtiene de la definición
+        del procedimiento según el estado "pendiente de recepción física" del expediente o del
+        subproceso (research R2).
       requestBody:
         required: true
         content:
@@ -746,8 +907,26 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ExpedienteDetalle" }
-        "403": { $ref: "#/components/responses/Prohibido" }
-        "409": { $ref: "#/components/responses/TransicionNoPermitida" }
+        "400":
+          description: |
+            DATOS_INVALIDOS: falta un campo obligatorio. FECHA_OFICIAL_FUTURA: la fecha oficial es
+            posterior al registro. ARCHIVO_FORMATO_NO_PERMITIDO o ARCHIVO_DEMASIADO_GRANDE: la
+            constancia no es válida. SUBPROCESO_REQUERIDO: más de un subproceso espera recepción y
+            falta `subproceso_id`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProblemaValidacion" }
+        "403": { $ref: "#/components/responses/ProhibidoExpediente" }
+        "404": { $ref: "#/components/responses/ExpedienteNoEncontrado" }
+        "409":
+          description: |
+            TRANSICION_NO_PERMITIDA: el expediente o subproceso no está pendiente de recepción física.
+            RECEPCION_DUPLICADA: el número oficial ya existe en ese año.
+            PROCEDIMIENTO_NO_REGISTRADO: sin definición inscrita.
+            EXPEDIENTE_OCUPADO: otra acción retiene el expediente; no se guarda nada.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problema" }
         "503": { $ref: "#/components/responses/ServicioNoDisponible" }
 
   /notificaciones:
@@ -852,7 +1031,7 @@ paths:
   /auditoria:
     get:
       tags: [Auditoría]
-      summary: Consulta general de auditoría (ADMINISTRADOR)
+      summary: Consulta general de auditoría (exige CONSULTAR_AUDITORIA; hoy, ADMINISTRADOR)
       parameters:
         - { name: usuario, in: query, schema: { type: string, format: uuid } }
         - { name: accion, in: query, schema: { type: string } }
@@ -900,6 +1079,18 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Problema" }
 
+    ProhibidoExpediente:
+      description: |
+        ACCESO_DENEGADO: el rol activo no tiene la acción, el expediente está fuera de su ámbito o
+        el `subproceso_id` no le corresponde. ROL_ACTIVO_REQUERIDO: la sesión no eligió rol activo.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Problema" }
+    ExpedienteNoEncontrado:
+      description: "NO_ENCONTRADO: el expediente, documento u observación de la ruta no existe o no es visible para el usuario."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Problema" }
     ServicioNoDisponible:
       description: |
         Un servicio externo o el almacenamiento de documentos no respondió (Constitución,
@@ -921,17 +1112,21 @@ components:
       enum: [BACHILLER, TITULACION_TESIS]
     Subproceso:
       type: string
-      description: Fases internas del procedimiento TITULACION_TESIS; no son procedimientos
-      enum: [PROYECTO, EJECUCION, SUSTENTACION, TRAMITE_TITULO]
+      description: |
+        Tipo de subproceso: valor extensible que inscribe el procedimiento (data-model.md §3,
+        "Vocabulario extensible"); el núcleo no cierra la lista. Los ejemplos son los de
+        TITULACION_TESIS; no son procedimientos.
+      examples: [PROYECTO, EJECUCION, SUSTENTACION, TRAMITE_TITULO]
     SubprocesoRef:
       type: [string, "null"]
       format: uuid
       description: |
         Subproceso al que se aplica la acción (data-model.md §3, "Selección del subproceso").
-        Obligatorio cuando el expediente tiene más de un subproceso abierto del mismo tipo; hoy
-        solo ocurre con TRAMITE_TITULO en una tesis de dos integrantes (modelo provisional; spec,
-        aspecto 16). Si falta en ese caso, la API responde 400 con código SUBPROCESO_REQUERIDO.
-        En los demás casos puede omitirse y se usa el subproceso actual. Nunca se usa en BACHILLER.
+        Obligatorio cuando el expediente tiene más de un subproceso abierto, porque la acción es
+        ambigua; hoy solo ocurre con TRAMITE_TITULO en una tesis de dos integrantes (modelo
+        provisional; spec, aspecto 16). Si falta en ese caso, la API responde 400 con código
+        SUBPROCESO_REQUERIDO. Con un solo subproceso abierto puede omitirse y se usa ese. Nunca se
+        usa en BACHILLER.
     SubprocesoResumen:
       type: object
       properties:
@@ -1050,6 +1245,12 @@ components:
             recepciones:
               type: array
               items: { $ref: "#/components/schemas/RecepcionFisica" }
+            documentos:
+              type: array
+              description: |
+                Documentos recibidos (requisitos, con todas sus versiones) y emitidos (constancias,
+                dictámenes, actos, resoluciones, actas) del expediente (FR-007).
+              items: { $ref: "#/components/schemas/Documento" }
             avisos_normativos:
               type: array
               description: Aspectos pendientes de validación que afectan a este expediente
@@ -1138,6 +1339,8 @@ components:
         fecha_emision: { type: [string, "null"], format: date }
         verificacion_externa: { type: [string, "null"], enum: [PENDIENTE, VERIFICADO, RECHAZADO, NO_DISPONIBLE, null] }
         subido_en: { type: string, format: date-time }
+        vigente: { type: boolean, description: "false si una versión posterior lo reemplazó (data-model.md §3, \"Versiones\")" }
+        reemplazado_por_id: { type: [string, "null"], format: uuid }
     Observacion:
       type: object
       properties:
@@ -1199,11 +1402,23 @@ components:
         entidad: { type: string }
         entidad_id: { type: string }
         resumen: { type: object, additionalProperties: true }
+    EventoHistorial:
+      type: object
+      description: Evento del trámite visible para quien consulta el expediente (research R4); sin datos técnicos
+      properties:
+        fecha_hora: { type: string, format: date-time }
+        evento: { type: string, examples: [EXPEDIENTE_CREADO, EXPEDIENTE_ENVIADO, RECEPCION_REGISTRADA, TRANSICION, OBSERVACION_REGISTRADA, OBSERVACION_LEVANTADA, DECISION_REGISTRADA, DOCUMENTO_ADJUNTADO, SUBPROCESO_ABIERTO, SUBPROCESO_CONCLUIDO] }
+        descripcion: { type: string, description: texto claro para el usuario }
+        rol_activo: { $ref: "#/components/schemas/Rol" }
+        actor: { type: [string, "null"], description: "nombre de quien actuó; nulo para el estudiante salvo cuando actuó él mismo" }
+        etapa: { type: [string, "null"] }
+        subproceso_id: { type: [string, "null"], format: uuid }
+        documento_id: { type: [string, "null"], format: uuid }
     Problema:
       type: object
       required: [codigo, mensaje]
       properties:
-        codigo: { type: string, examples: [TRANSICION_NO_PERMITIDA, MAXIMO_RONDAS_OBSERVACION, SUBPROCESO_REQUERIDO, SOLICITUD_CAMBIO_REQUERIDA, MANEJADOR_NO_REGISTRADO, VERIFICADOR_NO_REGISTRADO, PROCEDIMIENTO_NO_REGISTRADO, TIPO_NO_REGISTRADO, EXPEDIENTE_OCUPADO, ARCHIVO_FORMATO_NO_PERMITIDO, ARCHIVO_DEMASIADO_GRANDE, SERVICIO_EXTERNO_NO_DISPONIBLE, ALMACENAMIENTO_NO_DISPONIBLE, ALMACENAMIENTO_ACCESO_DENEGADO, NO_AUTENTICADO, CREDENCIALES_INVALIDAS, ACCESO_DENEGADO, ROL_ACTIVO_REQUERIDO, ROL_NO_ASIGNADO] }
+        codigo: { type: string, examples: [TRANSICION_NO_PERMITIDA, MAXIMO_RONDAS_OBSERVACION, SUBPROCESO_REQUERIDO, SOLICITUD_CAMBIO_REQUERIDA, MANEJADOR_NO_REGISTRADO, VERIFICADOR_NO_REGISTRADO, PROCEDIMIENTO_NO_REGISTRADO, TIPO_NO_REGISTRADO, EXPEDIENTE_OCUPADO, ARCHIVO_FORMATO_NO_PERMITIDO, ARCHIVO_DEMASIADO_GRANDE, SERVICIO_EXTERNO_NO_DISPONIBLE, ALMACENAMIENTO_NO_DISPONIBLE, ALMACENAMIENTO_ACCESO_DENEGADO, NO_AUTENTICADO, CREDENCIALES_INVALIDAS, ACCESO_DENEGADO, ROL_ACTIVO_REQUERIDO, ROL_NO_ASIGNADO, DATOS_INVALIDOS, CAMPO_NO_ADMITIDO, DOCUMENTO_DECISION_INVALIDO, REQUISITO_FALTANTE, FECHA_OFICIAL_FUTURA, NO_ENCONTRADO, OBSERVACIONES_PENDIENTES, OBSERVACION_YA_LEVANTADA, DECISION_DUPLICADA, RECEPCION_DUPLICADA, VERIFICACION_NO_APLICA] }
         mensaje: { type: string, description: Mensaje claro para el usuario (FR-032) }
     EstadoPreparacion:
       type: object

@@ -58,7 +58,28 @@ servicios simulados) siguen definidos aquí y no en la Constitución.
       subproceso (o del procedimiento, en BACHILLER), la transición que dispara la recepción
       física y el **vocabulario del procedimiento**: tipos de decisión (con la transición 🔒 que
       produce cada uno), tipos de trámite de recepción física, y los tipos de alerta y de
-      notificación propios del procedimiento.
+      notificación propios del procedimiento. Además (decisiones del 2026-12-12, F4):
+      - **Estados y etapas** (data-model §3, "Estados de la máquina y etapas"): cada estado no
+        final de una máquina indica la etapa que le corresponde (código, nombre, rol
+        responsable y regla de plazo). Varios estados pueden compartir una etapa (por ejemplo,
+        el estado de observación y el de revisión). Los estados finales no tienen etapa y se
+        marcan como finales.
+      - **Recepción física**: para cada estado "pendiente de recepción física", el trámite que
+        se recibe (`RecepcionFisica.tramite`) y la transición que produce el registro. La API de
+        Mesa de Partes no recibe el trámite: lo obtiene de esta definición y del estado actual.
+      - **Decisiones**: para cada tipo, en qué estados se admite y qué roles pueden
+        registrarlo.
+      - **Efectos posteriores a una transición**: acciones del procedimiento que deben ocurrir
+        cuando se aplica una transición concreta (por ejemplo, abrir el subproceso siguiente,
+        crear los trámites de título o cambiar el estado general). Se ejecutan en la misma
+        transacción que la transición; si fallan, no se guarda nada. Una transición tiene como
+        máximo un efecto inscrito (una segunda inscripción falla al arrancar), y cada efecto
+        debe ser idempotente: si lo que crea ya existe, no lo duplica. El núcleo solo los
+        invoca; no conoce su contenido.
+    - `ParticipantesExpediente`: quiénes participan en un expediente con un rol sin ámbito fijo
+      (ASESOR y JURADO) y qué expedientes corresponden a un usuario con ese rol. Lo inscribe el
+      procedimiento que designa a esos participantes (hoy, `titulacion`). Sin inscripción, la
+      lista es vacía y esos roles no ven expedientes de ese procedimiento.
     - `ManejadorDecision`: los tipos de decisión que necesitan lógica propia del procedimiento
       (hoy, `RESOLUCION_CAMBIO`), los campos adicionales que admite (`solicitud_cambio_id`), su
       validación y su aplicación dentro de la misma transacción que la `Decision`.
@@ -80,11 +101,14 @@ servicios simulados) siguen definidos aquí y no en la Constitución.
       `VERIFICADOR_NO_REGISTRADO` y el documento no cambia.
     - Una acción sobre un procedimiento o tipo de subproceso sin definición inscrita responde 409
       `PROCEDIMIENTO_NO_REGISTRADO`.
+    - Dos efectos inscritos para la misma transición producen un error al arrancar.
     Las decisiones cuya única consecuencia es una transición 🔒 las resuelve el motor común con la
     máquina inscrita y no necesitan manejador.
   - **Vocabulario extensible** (decisión del 2026-12-11): `Decision.tipo`,
     `RecepcionFisica.tramite`, `AlertaPlazo.tipo` y `Notificacion.tipo` son textos validados, no
-    enumeraciones fijas, igual que `Subproceso.tipo`. El núcleo solo define los valores genéricos
+    enumeraciones fijas, igual que `Subproceso.tipo`. También los estados: `Expediente.estado` y
+    `Subproceso.estado` son textos validados contra la máquina inscrita (decisión del
+    2026-12-12), y la API no cierra la lista de tipos de subproceso. El núcleo solo define los valores genéricos
     (alertas `POR_VENCER` y `VENCIDO`; notificaciones `ETAPA_ASIGNADA`, `OBSERVACION`,
     `POR_VENCER`, `VENCIDO` y `DECISION`). Los valores de bachiller y de titulación los inscribe
     cada procedimiento por `DefinicionProcedimiento`. `plazos` y `notificaciones` validan contra el
@@ -123,6 +147,25 @@ servicios simulados) siguen definidos aquí y no en la Constitución.
   definen en código como un mapa `rol → acciones` (por ejemplo, `registrar_recepcion_fisica` solo
   para `MESA_PARTES`) y se evalúan en la capa de aplicación junto con el ámbito del expediente. Las
   vistas de DRF tienen una clase de permiso que delega en esa evaluación.
+- **Registro de decisiones por Personal administrativo** (decisión del 2026-12-12, F4):
+  `PERSONAL_ADMINISTRATIVO` tiene la acción `REGISTRAR_DECISION` para **registrar
+  documentalmente** las decisiones o actos que emite la autoridad competente (Consejo de
+  Facultad, Consejo Universitario; spec, supuestos). No emite ni sustituye la decisión: toda
+  `Decision` exige el documento emitido por la autoridad, con número y fecha (FR-007, FR-008).
+  Para todos los roles, el procedimiento indica qué tipos de decisión puede registrar cada rol y
+  en qué estados (R2); el núcleo lo valida además del mapa general, del ámbito de la asignación
+  y del rol activo, y la auditoría registra con qué rol se hizo.
+- **Historial del expediente y auditoría técnica** (decisión del 2026-12-12, F4):
+  - El **historial visible** (`GET /expedientes/{id}/historial`) lo consulta quien puede
+    consultar el expediente (`CONSULTAR_EXPEDIENTE` y ámbito), incluido el estudiante sobre su
+    propio expediente. Muestra los eventos del trámite (creación, envío, recepción física,
+    transiciones, observaciones y su levantamiento, decisiones, documentos y subprocesos) con
+    fecha, etapa y rol. No muestra el `resumen` técnico, los accesos denegados, las descargas ni
+    ningún dato de seguridad. Al estudiante no le muestra quién actuó, salvo él mismo: solo el
+    rol y la dependencia.
+  - La **auditoría técnica completa** del expediente (`GET /expedientes/{id}/auditoria`) y la
+    consulta general (`GET /auditoria`) exigen `CONSULTAR_AUDITORIA` (hoy, ADMINISTRADOR).
+  - Ambas se leen de `RegistroAuditoria`; el historial es una vista filtrada, no otra tabla.
 - **Rationale**: los permisos son parte de las reglas del negocio y deben ser probables con
   pruebas unitarias. El ámbito (facultad/escuela) no cabe en los grupos de Django.
 - **Alternatives considered**: grupos y permisos de Django (no modelan ámbito);
@@ -139,6 +182,17 @@ servicios simulados) siguen definidos aquí y no en la Constitución.
   Una regla de plazo cuyo evento de inicio el reglamento no define no calcula vencimiento: la
   etapa se sigue sin `vence`, sin alertas, y con el aviso normativo que corresponda. Es el caso del
   dictamen del jurado sobre el proyecto (Art. 18; spec, aspecto 3).
+  - **Configurable, sin interpretación en el núcleo** (decisión del 2026-12-12, F4): cada regla de
+    plazo declara su evento de inicio (la fecha oficial de una recepción física, la fecha de la
+    transición que inicia la etapa o "sin evento definido") y si una transición que vuelve a la
+    misma etapa reinicia el plazo. El núcleo no elige ninguno por defecto: lo declara cada
+    procedimiento. Pendiente: el evento de inicio del plazo de la Comisión dictaminadora del
+    Art. 11 (recepción en la Escuela o derivación a la Comisión) se confirma con el texto del
+    reglamento antes de definir la máquina de bachiller (T067); no se resuelve por suposición.
+  - **Subsanación**: una transición marcada como subsanación solo se admite si la etapa no tiene
+    observaciones PENDIENTE; si las tiene, responde 409 `OBSERVACIONES_PENDIENTES`.
+  - **Cierre**: `Expediente.cerrado_en` solo se fija al llegar a un estado que la máquina marca
+    como final. Ningún aspecto pendiente (por ejemplo, el 15) se trata como estado final.
 - **Rationale**: las transiciones y el "quién puede hacer qué" del reglamento quedan en un solo
   lugar, legible y probado. Congelar los parámetros evita que un cambio de catálogo altere
   expedientes en curso.
@@ -214,6 +268,11 @@ servicios simulados) siguen definidos aquí y no en la Constitución.
 - **Decision**: notificaciones dentro del sistema (tabla `Notificacion`, contador de no leídas en
   la interfaz). El envío por correo queda definido como puerto `CanalNotificacion` con un adaptador
   de consola para desarrollo; un adaptador SMTP real queda fuera de esta versión.
+- **Núcleo de expedientes** (decisión del 2026-12-12, F4): los casos de uso del núcleo
+  notifican por el puerto `CanalNotificacion` (observación registrada y decisión registrada, al
+  estudiante; etapa asignada, al responsable cuando la etapa tiene una persona concreta). En F4
+  la infraestructura conecta el adaptador de consola; el modelo `Notificacion` y su adaptador
+  (T048) se agregan en la fase de integraciones sin cambiar los casos de uso.
 - **Rationale**: la especificación solo exige notificaciones en el sistema (supuestos de spec.md).
   El puerto permite sumar el correo sin tocar el dominio (Principio IV).
 - **Alternatives considered**: correo desde el inicio (requiere servidor SMTP institucional y
@@ -723,7 +782,9 @@ PostgreSQL, Redis y el almacenamiento de documentos.
        `SELECT … FOR UPDATE`, siempre primero el `Expediente` y después el `Subproceso`. El orden
        fijo evita interbloqueos.
        - **Casos de uso afectados**: transiciones, decisiones, observaciones, envío, recepción
-         física, apertura y conclusión de subprocesos y los casos de uso de cada procedimiento.
+         física, apertura y conclusión de subprocesos, la carga de un requisito (que reemplaza la
+         versión anterior) y los casos de uso de cada procedimiento, incluidos los efectos
+         posteriores a una transición (R2), que corren en la misma transacción.
        - **Segunda solicitud simultánea**: espera a la primera y vuelve a validar sobre el
          estado ya actualizado. Si la transición ya no está permitida, responde 409
          `TRANSICION_NO_PERMITIDA`.
@@ -890,7 +951,7 @@ del alcance de este plan:
   de los respaldos (R9, R16; Constitución, pendiente 3);
 - los porcentajes de cobertura definitivos y si alguno será bloqueante (R13; no forman parte de
   la Constitución);
-- los 16 aspectos de la normativa listados en spec.md (incluidos el tratamiento administrativo
+- los 17 aspectos de la normativa listados en spec.md (incluidos el tratamiento administrativo
   del segundo desaprobado y el trámite de título en tesis grupales).
 
 ## Fuentes consultadas para R16 (diciembre de 2026)

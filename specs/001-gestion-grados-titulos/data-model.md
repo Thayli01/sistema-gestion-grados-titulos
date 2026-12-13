@@ -128,11 +128,11 @@ secuencia, en la misma transacción que la modificación. No contiene datos de n
 | codigo | texto | único (restricción en la base), generado: `BAC-2026-000123`, `TIT-2026-000045`. Se asigna al crear el expediente, en la misma transacción, con `ContadorExpediente` (abajo; research R19) |
 | procedimiento | enumeración | BACHILLER, TITULACION_TESIS. Solo dos procedimientos institucionales (FR-001, research R18) |
 | escuela | FK EscuelaProfesional | define el ámbito |
-| estado | enumeración | BACHILLER: estados de §5.1. TITULACION_TESIS: estado general del procedimiento (§5.2) |
+| estado | texto | validado contra la máquina inscrita por el procedimiento (BACHILLER: estados de §5.1; TITULACION_TESIS: estado general, §5.2). Sin enumeración en la base (ver "Vocabulario extensible") |
 | subproceso_actual | texto ? | tipo de la fase vigente; solo en procedimientos con subprocesos (en TITULACION_TESIS: PROYECTO, EJECUCION, SUSTENTACION, TRAMITE_TITULO) |
 | etapa_actual | FK Etapa ? | en BACHILLER, la etapa actual. Con subprocesos, la del único subproceso abierto; vacía si hay varios abiertos (cada uno tiene su `etapa_actual`) |
 | parametros_congelados | JSON | copia de requisitos y plazos vigentes al crear (research R5) |
-| cerrado_en | fecha-hora ? | |
+| cerrado_en | fecha-hora ? | se fija solo al llegar a un estado que la máquina del procedimiento marca como final (p. ej., GRADO_CONFERIDO o DENEGADO). Ningún aspecto normativo pendiente se trata como cierre (spec, aspectos 7 y 15) |
 
 Un expediente de TITULACION_TESIS cubre todo el procedimiento: proyecto, revisión, ejecución,
 informe final, sustentación y trámite final del título. No se crean expedientes separados para la
@@ -156,6 +156,14 @@ procedimiento empiezan en `000001`.
 `IntegranteExpediente(expediente FK, estudiante FK, orden 1|2)`. Regla: máximo 2 integrantes, y 2
 solo si el procedimiento es TITULACION_TESIS y la escuela `permite_tesis_grupal` (FR-011).
 BACHILLER siempre tiene 1.
+
+### Participantes del expediente (puerto, sin tabla en el núcleo)
+Los roles sin ámbito fijo (ASESOR y JURADO) actúan solo sobre los expedientes en los que están
+designados (§1). La designación la registra el procedimiento (en TITULACION_TESIS,
+`ProyectoTesis.asesor` y `MiembroJurado`, §4), así que el núcleo la consulta por el puerto
+`ParticipantesExpediente` que inscribe cada procedimiento (research R2): los participantes de un
+expediente por rol, y los expedientes de un usuario con ese rol (para la bandeja). Sin
+inscripción, la lista es vacía. `expedientes` no importa al procedimiento que lo inscribe.
 
 ### Subproceso [expedientes]
 División administrativa general del expediente (decisión del 2026-12-11; research R2, R18). La
@@ -198,8 +206,9 @@ decisiones, y registrar la recepción física) se aplican a un subproceso. La re
 la aplica `expedientes` sin conocer los tipos de ningún procedimiento:
 - Si el expediente tiene **un solo** subproceso abierto, se usa ese y `subproceso_id` puede
   omitirse.
-- Si tiene **varios** subprocesos abiertos, `subproceso_id` es **obligatorio**; si falta, la
-  acción se rechaza con `SUBPROCESO_REQUERIDO`. Hoy esto solo ocurre con TRAMITE_TITULO en una
+- Si tiene **más de un** subproceso abierto, la acción es ambigua y `subproceso_id` es
+  **obligatorio**, sean del mismo tipo o no; si falta, la acción se rechaza con 400
+  `SUBPROCESO_REQUERIDO`. Hoy esto solo ocurre con TRAMITE_TITULO en una
   tesis de dos integrantes.
 - El subproceso indicado debe pertenecer al expediente (si no, 403). Un usuario con rol activo
   ESTUDIANTE solo puede actuar sobre subprocesos sin integrante o cuyo integrante es él (si no,
@@ -230,7 +239,7 @@ Si se valida un expediente conjunto, basta con que exista un único subproceso.
 | id | UUID PK | |
 | expediente | FK Expediente | |
 | subproceso | FK Subproceso ? | en TITULACION_TESIS, el subproceso al que corresponde la presentación (cuando `tramite` es SOLICITUD_TITULO, el TRAMITE_TITULO del integrante que presenta); vacío en BACHILLER |
-| tramite | texto | qué presentación recibe; valor inscrito por el procedimiento del expediente (ver "Vocabulario extensible"). Hoy: bachiller inscribe SOLICITUD_BACHILLER; titulación, PROYECTO_TESIS, TESIS_CONCLUIDA, SOLICITUD_SUSTENTACION y SOLICITUD_TITULO |
+| tramite | texto | qué presentación recibe; valor inscrito por el procedimiento del expediente (ver "Vocabulario extensible"). No lo envía Mesa de Partes: se obtiene de la definición del procedimiento según el estado "pendiente de recepción física" en que está el expediente o el subproceso (research R2). Hoy: bachiller inscribe SOLICITUD_BACHILLER; titulación, PROYECTO_TESIS, TESIS_CONCLUIDA, SOLICITUD_SUSTENTACION y SOLICITUD_TITULO |
 | numero_expediente_oficial | texto | obligatorio; único por año: restricción en la base sobre `(numero_expediente_oficial, anio)` |
 | anio | entero | año de `fecha_oficial` en la hora de Lima (America/Lima), calculado y guardado al registrar la recepción; no se edita. Se guarda como campo porque PostgreSQL no puede indexar el año de una fecha con zona horaria |
 | fecha_oficial | fecha-hora | obligatoria; no futura |
@@ -259,12 +268,30 @@ calculada: `vence < ahora` y `estado` no es COMPLETADA ni ANULADA. Cuando `revis
 detecta, registra una `AlertaPlazo` (§6) y notifica, pero no cambia `Etapa.estado`,
 `Expediente.estado` ni `Subproceso.estado` (FR-008, FR-025, research R7).
 
+**Estados de la máquina y etapas** (decisión del 2026-12-12, F4; research R2, R5). La máquina
+inscrita asigna a cada estado no final una etapa (código, nombre, rol responsable y regla de
+plazo); varios estados pueden compartir la misma etapa, y los estados finales no tienen etapa. Al
+aplicar una transición:
+- si el estado de destino tiene **otra** etapa: la etapa actual pasa a COMPLETADA (con
+  `completada_en`) y se crea la nueva en EN_CURSO, con `inicio` según el evento de inicio de su
+  regla de plazo y `vence` calculado con `CalendarioHabil` sobre los parámetros congelados (o
+  vacío si la regla no tiene evento de inicio definido, como en el aspecto 3);
+- si comparte **la misma** etapa: la etapa no se crea de nuevo; su estado pasa a OBSERVADA o a
+  EN_CURSO según lo que la máquina indique para ese estado, y `vence` solo se recalcula si la
+  transición declara que reinicia el plazo. El núcleo no elige esa regla: la declara cada
+  procedimiento;
+- si el destino es final: la etapa actual pasa a COMPLETADA y no se crea otra; se fija
+  `cerrado_en` en el expediente (sin subprocesos) o `concluido_en` en el subproceso;
+- `Expediente.etapa_actual` y `Subproceso.etapa_actual` apuntan siempre a la etapa del estado
+  actual. Una etapa que deja de aplicar sin completarse (por ejemplo, al concluir su subproceso
+  por otra vía) pasa a ANULADA.
+
 ### Documento
 | Campo | Tipo | Reglas |
 |-------|------|--------|
 | id | UUID PK | |
 | expediente | FK Expediente | |
-| subproceso | FK Subproceso ? | vacío en BACHILLER; en TITULACION_TESIS, el subproceso al que pertenece. Obligatorio al cargarlo cuando hay varios subprocesos abiertos del mismo tipo (ver "Selección del subproceso") |
+| subproceso | FK Subproceso ? | vacío en BACHILLER; en TITULACION_TESIS, el subproceso al que pertenece. Obligatorio al cargarlo cuando hay más de un subproceso abierto (ver "Selección del subproceso") |
 | tipo_requisito | FK TipoRequisito ? | vacío para documentos emitidos |
 | clase | enumeración | REQUISITO, CONSTANCIA_RECEPCION, DICTAMEN, ACTO_ADMINISTRATIVO, RESOLUCION, ACTA |
 | archivo | ruta ? | PDF o JPG/PNG, ≤ 10 MB (configurable) |
@@ -273,7 +300,17 @@ detecta, registra una `AlertaPlazo` (§6) y notifica, pero no cambia `Etapa.esta
 | datos | JSON ? | para requisitos de tipo DATO (p. ej. número de recibo) |
 | verificacion_externa | enumeración ? | PENDIENTE, VERIFICADO, RECHAZADO, NO_DISPONIBLE |
 | subido_por | FK Usuario | |
-| reemplazado_por | FK Documento ? | los documentos no se borran; se reemplazan |
+| reemplazado_por | FK Documento ? | los documentos no se borran; se reemplazan (ver "Versiones") |
+
+**Versiones** (decisión del 2026-12-12, F4): cargar un requisito (clase REQUISITO) para el mismo
+`tipo_requisito` y el mismo subproceso (o sin subproceso) crea una versión nueva; la anterior
+queda con `reemplazado_por` apuntando a la nueva y se conserva con su archivo. Solo la versión sin
+`reemplazado_por` cuenta como requisito cumplido. Restricción en la base: como máximo una versión
+vigente por `(expediente, subproceso, tipo_requisito)` entre los requisitos (índice único parcial
+sobre `reemplazado_por` vacío, que trata los nulos de `subproceso` como iguales). La carga bloquea
+el expediente según "Concurrencia e integridad". Los documentos emitidos (dictámenes, actos,
+resoluciones, actas, constancias) no se reemplazan automáticamente: cada uno es un acto distinto.
+El detalle del expediente lista los documentos recibidos y emitidos, con sus versiones.
 
 ### Observacion
 | Campo | Tipo | Reglas |
@@ -287,6 +324,11 @@ detecta, registra una `AlertaPlazo` (§6) y notifica, pero no cambia `Etapa.esta
 | plazo_levantamiento | fecha-hora ? | 7 días hábiles en proyecto (Art. 19) |
 | levantada_en | fecha-hora ? | |
 
+**Subsanación** (decisión del 2026-12-12, F4): el estudiante marca cada observación como
+LEVANTADA (`POST /observaciones/{id}/levantar`, con comentario o documento). La transición que la
+máquina marca como subsanación (p. ej., OBSERVADO → EN_COMISION) solo se admite si la etapa no
+tiene observaciones PENDIENTE; si las tiene, responde 409 `OBSERVACIONES_PENDIENTES`.
+
 ### Decision
 `Decision(id, expediente FK, etapa FK, tipo, resultado: FAVORABLE | DESFAVORABLE, documento FK,
 registrada_por FK, rol_activo)`. Restricción de unicidad en la base sobre `(etapa, tipo,
@@ -298,8 +340,18 @@ y la base no lo impide. Registrar una `Decision` es la única forma de avanzar l
 que dependen de una autoridad (FR-008). La etapa, y por tanto el subproceso, se determina según
 "Selección del subproceso" (§3).
 
+**Quién la registra** (decisión del 2026-12-12, F4; research R4): la definición del procedimiento
+indica, para cada tipo, en qué estados se admite y qué roles pueden registrarlo; fuera de eso, 403.
+`PERSONAL_ADMINISTRATIVO` puede registrar los tipos que el procedimiento le asigne (actos de
+órganos colegiados que no son usuarios del sistema): es un **registro documental** de la decisión
+de la autoridad, siempre con el documento emitido (número y fecha), y nunca la emite ni la
+sustituye. La auditoría guarda el rol activo.
+
 **Delegación por tipo** (research R2, "Extensión del núcleo por procedimiento"): si el tipo solo
-produce una transición 🔒, la aplica el motor común con la máquina inscrita. Si necesita lógica
+produce una transición 🔒, la aplica el motor común con la máquina inscrita. Si esa transición
+tiene un **efecto posterior** inscrito (abrir el subproceso siguiente, crear los trámites de
+título, cambiar el estado general), el motor lo invoca en la misma transacción; el efecto es
+idempotente y, si falla, no se guarda nada. Si necesita lógica
 del procedimiento, `RegistrarDecision` la delega en el `ManejadorDecision` inscrito para ese tipo,
 dentro de la misma transacción; sin manejador inscrito responde 409 `MANEJADOR_NO_REGISTRADO` y
 no guarda nada.
@@ -429,13 +481,15 @@ Las transiciones marcadas con 🔒 solo ocurren al registrar una `Decision` con 
 (FR-008). Las demás también las ejecuta un usuario autorizado (estudiante, Mesa de Partes,
 Director, etc.). **Ningún proceso automático ejecuta transiciones**: `revisar_plazos` solo
 calcula vencimientos, registra alertas y notifica (research R7). Todas las transiciones se
-registran en la auditoría.
+registran en la auditoría. Las consecuencias indicadas entre paréntesis (por ejemplo, "concluye
+PROYECTO; abre EJECUCION") son **efectos posteriores** que inscribe el procedimiento y se ejecutan
+en la misma transacción que la transición (§3, Decision; research R2).
 
 ### 5.1 Procedimiento 1: grado académico de bachiller (Art. 10–12)
 ```text
 BORRADOR ──(estudiante envía, requisitos completos)──▶ PENDIENTE_RECEPCION_FISICA
 PENDIENTE_RECEPCION_FISICA ──(MESA_PARTES registra recepción)──▶ EN_ESCUELA
-EN_ESCUELA ──(DIRECTOR deriva)──▶ EN_COMISION                     [plazo 5 d.h. desde derivación]
+EN_ESCUELA ──(DIRECTOR deriva)──▶ EN_COMISION                     [plazo 5 d.h.; evento de inicio pendiente de confirmar, Art. 11]
 EN_COMISION ──(observa)──▶ OBSERVADO ──(estudiante subsana)──▶ EN_COMISION
 EN_COMISION ──🔒 dictamen──▶ DICTAMINADO
 DICTAMINADO ──(DIRECTOR eleva)──▶ EN_FACULTAD                     [plazo 7 d.h. desde dictamen]
@@ -444,6 +498,11 @@ EN_UNIDAD_CGT ──(observa)──▶ OBSERVADO_UNIDAD ──(subsana)──▶
 EN_UNIDAD_CGT ──🔒 conformidad──▶ EN_CONSEJO_UNIVERSITARIO
 EN_CONSEJO_UNIVERSITARIO ──🔒 acuerdo──▶ GRADO_CONFERIDO | DENEGADO
 ```
+**Evento de inicio del plazo de la Comisión (pendiente)**: FR-006b pone como ejemplo la recepción
+del expediente en la Escuela Profesional (Art. 11), y una versión anterior de esta sección contaba
+los 5 días hábiles desde la derivación a la Comisión. No se decide por suposición: se confirma con
+el texto del Art. 11 antes de definir la máquina de bachiller (T067). El núcleo admite cualquiera
+de los dos eventos (research R5).
 
 ### 5.2 Procedimiento 2: título profesional mediante tesis (Art. 13–48 y 73–75)
 
@@ -594,6 +653,10 @@ aunque la entidad no exista en una base restaurada (research R16, "Conservación
 al restaurar"); la aplicación valida la referencia al insertar. Una restauración no elimina ni
 modifica ningún registro: los conserva y los reincorpora con su mismo identificador y fecha.
 `accion` es el tipo de evento. No se almacenan direcciones IP (decisión del 2026-12-11, R10).
+**Historial visible del expediente** (decisión del 2026-12-12, research R4): es una vista de estos
+registros filtrada por `expediente_id` y por una lista cerrada de acciones del trámite, sin el
+`resumen` técnico; al estudiante no le muestra quién actuó, salvo él mismo. La auditoría técnica
+completa exige `CONSULTAR_AUDITORIA`.
 El `resumen` no incluye contenido de documentos ni datos personales sensibles.
 
 ## 7. Correspondencia con la especificación
