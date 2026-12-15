@@ -16,10 +16,8 @@ services:
     region: virginia
     dockerfilePath: ./docker/backend.Dockerfile
     dockerContext: .
-    dockerCommand: >-
-      sh -c 'DJANGO_SETTINGS_MODULE=config.settings.mock_servicios gunicorn
-      --bind 127.0.0.1:8001 --workers "${MOCK_SERVICIOS_WORKERS:-1}" config.wsgi:application &
-      exec gunicorn --config config/gunicorn.conf.py config.wsgi:application'
+    # Sin comillas ni operadores de shell: Render no interpreta el comando como un shell.
+    dockerCommand: sh config/iniciar_render.sh
     autoDeploy: false
     envVars:
       - key: ENTORNO
