@@ -71,6 +71,7 @@ jobs:
           DB_CONEXION=aplicacion python -m modulos.compartido.infraestructura.arranque && exit 1 || true
           DB_CONEXION=propietario python manage.py migrate --noinput
           DB_CONEXION=propietario python manage.py preparar_rol_aplicacion
+          DB_CONEXION=propietario python manage.py preparar_particiones_auditoria
           DB_CONEXION=aplicacion python -m modulos.compartido.infraestructura.arranque
 
   frontend:

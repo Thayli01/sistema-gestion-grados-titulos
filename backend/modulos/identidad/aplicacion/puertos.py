@@ -1,11 +1,12 @@
 """Puertos de `identidad` (T034; research R2, R3). Los adaptadores están en
 `identidad/infraestructura/sesion.py`."""
 
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 from uuid import UUID
 
-from modulos.identidad.dominio.permisos import Asignacion
+from modulos.identidad.dominio.permisos import Asignacion, Rol
 
 
 @dataclass(frozen=True)
@@ -53,3 +54,76 @@ class Sesion(Protocol):
     def rol_activo_id(self) -> UUID | None: ...
 
     def fijar_rol_activo(self, asignacion_id: UUID | None) -> None: ...
+
+
+# --- Administración de usuarios y roles (T081) --------------------------------------------------
+# Los tipos de lectura y de entrada están en `administracion.py`; se importan solo para la
+# verificación de tipos, para no crear un ciclo de importación.
+
+if TYPE_CHECKING:
+    from .administracion import (
+        AsignacionDetalle,
+        DatosUsuarioNuevo,
+        UsuarioAdmin,
+    )
+
+
+class UnidadTrabajo(Protocol):
+    def transaccion(self) -> AbstractContextManager[None]: ...
+
+
+class ValidadorClave(Protocol):
+    def errores(self, clave: str, datos: "DatosUsuarioNuevo") -> list[str]:
+        """Mensajes de los validadores de clave configurados; vacía si la clave es válida."""
+        ...
+
+
+class CatalogoAmbito(Protocol):
+    def facultad_activa(self, facultad_id: int) -> bool: ...
+
+    def facultad_de_escuela_activa(self, escuela_id: int) -> int | None:
+        """La facultad de la escuela si existe y está activa."""
+        ...
+
+
+class RepositorioAdministracion(Protocol):
+    def listar(
+        self, buscar: str, pagina: int, por_pagina: int
+    ) -> tuple[int, list["UsuarioAdmin"]]: ...
+
+    def obtener(self, usuario_id: UUID) -> "UsuarioAdmin | None": ...
+
+    def campos_duplicados(self, dni: str, correo: str) -> dict[str, list[str]]: ...
+
+    def crear_usuario(self, datos: "DatosUsuarioNuevo") -> UUID:
+        """Crea el usuario activo y guarda solo el hash de la clave."""
+        ...
+
+    def bloquear_usuario(self, usuario_id: UUID) -> "UsuarioAdmin | None": ...
+
+    def existe_asignacion_vigente(
+        self, usuario_id: UUID, rol: Rol, facultad_id: int | None, escuela_id: int | None
+    ) -> bool: ...
+
+    def codigo_estudiante_en_uso(self, codigo: str) -> bool: ...
+
+    def crear_ficha_estudiante(self, usuario_id: UUID, codigo: str, escuela_id: int) -> None: ...
+
+    def crear_ficha_docente(self, usuario_id: UUID, facultad_id: int) -> None: ...
+
+    def crear_asignacion(
+        self, usuario_id: UUID, rol: Rol, facultad_id: int | None, escuela_id: int | None
+    ) -> "AsignacionDetalle": ...
+
+    def asignacion(self, asignacion_id: UUID) -> "AsignacionDetalle | None":
+        """Lectura sin bloqueo."""
+        ...
+
+    def bloquear_asignacion(self, asignacion_id: UUID) -> "AsignacionDetalle | None": ...
+
+    def bloquear_administradores_vigentes(self) -> list[tuple[UUID, UUID]]:
+        """(asignación, usuario) de las asignaciones ADMINISTRADOR vigentes de usuarios
+        activos, bloqueadas hasta el fin de la transacción."""
+        ...
+
+    def revocar(self, asignacion_id: UUID) -> "AsignacionDetalle": ...

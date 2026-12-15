@@ -21,7 +21,8 @@ def _entero(nombre: str, defecto: int, minimo: int = 1) -> int:
     return numero
 
 
-bind = "0.0.0.0:8000"
+# Puerto 8000 en Docker Compose; los servicios que fijan PORT (p. ej. Render) usan el suyo.
+bind = f"0.0.0.0:{_entero('PORT', 8000)}"
 workers = _entero("GUNICORN_WORKERS", 3)
 # Tiempo máximo de una solicitud antes de reiniciar el proceso.
 timeout = _entero("GUNICORN_TIMEOUT", 30)

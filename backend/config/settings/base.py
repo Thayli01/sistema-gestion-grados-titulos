@@ -101,6 +101,13 @@ if DB_CONEXION == "aplicacion" and not (POSTGRES_APP_USER and POSTGRES_APP_PASSW
         "Con DB_CONEXION=aplicacion faltan POSTGRES_APP_USER o POSTGRES_APP_PASSWORD."
     )
 
+# Conexión por un pooler que identifica al proyecto en el usuario (`<rol>.<proyecto>`, p. ej. el
+# pooler de Supabase en la demostración temporal). El rol de PostgreSQL sigue siendo `<rol>`.
+POSTGRES_POOLER_PROYECTO = variable("POSTGRES_POOLER_PROYECTO", "")
+_SUFIJO_USUARIO = f".{POSTGRES_POOLER_PROYECTO}" if POSTGRES_POOLER_PROYECTO else ""
+# Modo SSL de libpq (p. ej. "require" con una base gestionada); vacío: el valor por defecto.
+POSTGRES_SSLMODE = variable("POSTGRES_SSLMODE", "")
+
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.postgresql",
@@ -109,7 +116,7 @@ DATABASES = {
             POSTGRES_APP_USER
             if DB_CONEXION == "aplicacion"
             else variable("POSTGRES_USER", "grados_titulos")
-        ),
+        ) + _SUFIJO_USUARIO,
         "PASSWORD": (
             POSTGRES_APP_PASSWORD
             if DB_CONEXION == "aplicacion"
@@ -122,6 +129,7 @@ DATABASES = {
         # modulos/compartido/infraestructura/verificaciones.py.
         "CONN_MAX_AGE": int(variable("DB_CONN_MAX_AGE", "60")),
         "CONN_HEALTH_CHECKS": True,
+        "OPTIONS": {"sslmode": POSTGRES_SSLMODE} if POSTGRES_SSLMODE else {},
     }
 }
 
@@ -132,6 +140,21 @@ DB_LOCK_TIMEOUT = int(variable("DB_LOCK_TIMEOUT", "5"))
 
 # Usuario propio con DNI y correo (data-model §1; T032).
 AUTH_USER_MODEL = "identidad.Usuario"
+
+# Validadores de la clave inicial que escribe el administrador, de `crear_administrador` y de la
+# clave de demostración (decisión del 2026-12-13). Solo se guarda el hash.
+AUTH_PASSWORD_VALIDATORS = [
+    {
+        "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator",
+        "OPTIONS": {
+            "user_attributes": ("dni", "correo", "nombres", "apellido_paterno",
+                                "apellido_materno"),
+        },
+    },
+    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+]
 
 # Sesiones (con el rol activo) en PostgreSQL, para que cualquier réplica del backend las
 # reconozca (research R3, R19). Se declara aunque sea el valor por defecto de Django.
@@ -186,10 +209,19 @@ S3_ENDPOINT_URL = variable("S3_ENDPOINT_URL", "")
 S3_REGION = variable("S3_REGION", "")
 S3_ACCESS_KEY_ID = variable("S3_ACCESS_KEY_ID", "")
 S3_SECRET_ACCESS_KEY = variable("S3_SECRET_ACCESS_KEY", "")
+# "path" para servicios compatibles que lo exigen (p. ej. Supabase Storage); vacío: automático.
+S3_ESTILO_DIRECCION = variable("S3_ESTILO_DIRECCION", "")
+if S3_ESTILO_DIRECCION not in {"", "path", "virtual", "auto"}:
+    raise ImproperlyConfigured("S3_ESTILO_DIRECCION debe ser 'path', 'virtual' o 'auto'.")
 
 # Servicios externos simulados (research R12).
 MOCK_SERVICIOS_URL = variable("MOCK_SERVICIOS_URL", "http://mock-servicios:8001")
 MOCK_SERVICIOS_API_KEY = variable("MOCK_SERVICIOS_API_KEY", "")
+# Token de POST /interno/tareas/revisar-plazos, para un programador externo (demostración en
+# servicios sin tareas programadas; research R16, opción B). Vacío: la ruta responde 404.
+TAREAS_INTERNAS_TOKEN = variable("TAREAS_INTERNAS_TOKEN", "")
+# Tiempo máximo de espera de cada solicitud a un servicio externo (T049).
+INTEGRACIONES_TIMEOUT_S = float(variable("INTEGRACIONES_TIMEOUT_S", "5"))
 
 LANGUAGE_CODE = "es-pe"
 TIME_ZONE = "America/Lima"

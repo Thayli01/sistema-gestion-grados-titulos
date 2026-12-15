@@ -21,9 +21,9 @@ implementación: los comandos indicados existirán cuando se ejecuten las tareas
 cp .env.example .env                 # completar las claves; .env no se versiona
 docker compose build
 docker compose up -d postgres redis
-docker compose run --rm migrador     # migraciones y rol de la aplicación, una sola vez (research R10, R19)
+docker compose run --rm migrador     # migraciones, rol de la aplicación y particiones de auditoría del año actual y siguiente (research R10, R19)
 docker compose up -d                 # proxy, frontend, backend, programador, mock-servicios, postgres, redis
-docker compose exec backend python manage.py cargar_demo   # datos ficticios (Principio X)
+docker compose run --rm --no-deps backend python manage.py cargar_demo   # datos ficticios, solo ENTORNO=desarrollo (Principio X)
 ```
 
 Resultado esperado: `http://localhost:8080` muestra el inicio de sesión. `docker compose ps`
@@ -38,10 +38,42 @@ superusuario ni propietario) y que no hay migraciones pendientes; si no, termina
 
 ## Usuarios de demostración
 
-`cargar_demo` crea una cuenta por rol, todas con datos ficticios y la clave indicada en
-`.env.example`. Incluye una persona con los roles Mesa de Partes y Personal administrativo, para
-validar FR-026b. También crea una facultad con dos escuelas (una admite tesis grupal y otra no),
-feriados de ejemplo y expedientes en distintas etapas, incluidos vencidos.
+`cargar_demo` crea una cuenta por rol, todas con datos ficticios y la clave de la variable
+`DEMO_CLAVE_USUARIOS` de `.env` (se valida con los validadores de clave y nunca se muestra). Solo
+se ejecuta con `ENTORNO=desarrollo` y es idempotente. Incluye una persona con los roles Mesa de
+Partes y Personal administrativo, para validar FR-026b. También crea una facultad con dos
+escuelas (una admite tesis grupal y otra no) y días no laborables de ejemplo. Cada historia lo
+amplía; los expedientes en distintas etapas, incluidos vencidos, llegan con esas historias.
+
+| DNI | Correo | Rol |
+|-----|--------|-----|
+| 90000001 | administrador@demo.test | Administrador |
+| 90000002 | estudiante@demo.test | Estudiante (ficha registrada a mano, sin verificar) |
+| 90000003 | director@demo.test | Director de Escuela |
+| 90000004 | comision@demo.test | Comisión dictaminadora |
+| 90000005 | decano@demo.test | Decano |
+| 90000006 | asesor@demo.test | Asesor |
+| 90000007 | jurado@demo.test | Jurado |
+| 90000008 | mesa.personal@demo.test | Mesa de Partes y Personal administrativo |
+| 90000009 | unidad.cgt@demo.test | Unidad de Certificación, Grados y Títulos |
+| 90000010–90000014 | estudiante.10@demo.test … estudiante.14@demo.test | Estudiantes con un expediente de bachiller en BORRADOR (Civil), PENDIENTE_RECEPCION_FISICA, EN_COMISION, OBSERVADO y EN_FACULTAD (Sistemas) |
+
+**Primer administrador sin datos de demostración** (por ejemplo, en producción):
+
+```bash
+docker compose run --rm --no-deps backend python manage.py crear_administrador
+```
+
+Es interactivo: pide DNI, nombres, apellidos y correo, y la clave dos veces sin mostrarla. Se
+niega si ya existe un administrador activo y queda en la auditoría. Los demás usuarios y sus roles
+se crean desde "Usuarios y roles" en la aplicación.
+
+**Recorrido del primer ciclo (navegador, `http://localhost:8080`)**: entrar como administrador;
+crear un usuario y asignarle Mesa de Partes y Personal administrativo en la facultad de
+demostración; entrar como ese usuario, elegir el rol, comprobar el menú y cambiar de rol desde la
+cabecera; como administrador, revocar el rol activo de ese usuario y comprobar que su siguiente
+acción le pide elegir otro rol; intentar revocar el propio rol de administrador (se rechaza si es
+el único); cerrar sesión. Repetir con la ventana a 375 px de ancho.
 
 ## Pruebas automatizadas
 

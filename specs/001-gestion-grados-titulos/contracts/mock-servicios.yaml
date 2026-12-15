@@ -97,6 +97,7 @@ paths:
                   categoria: { type: string }
                   fecha_ingreso: { type: string, format: date }
                   contrato_ininterrumpido_desde: { type: [string, "null"], format: date }
+                  activo: { type: boolean, description: "aditiva: el docente figura activo" }
           description: OK
         "404": { description: Docente no existe }
 

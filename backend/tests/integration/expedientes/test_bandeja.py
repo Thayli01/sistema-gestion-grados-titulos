@@ -184,3 +184,17 @@ def test_no_muestra_expedientes_de_otra_escuela_ni_de_otra_facultad(
     assert bandeja(personas.estudiante_2) == (0, [])
     api = cliente_de(director_otra).get("/api/v1/expedientes").json()
     assert [f["id"] for f in api["resultados"]] == [str(ajeno.id)] and api["total"] == 1
+
+
+def test_fase_no_registrada_responde_tipo_no_registrado(
+    crear_expediente: Callable[..., ExpedienteDatos], personas: Personas
+) -> None:
+    """T108: el filtro `subproceso` solo admite fases inscritas (vocabulario extensible, R2)."""
+    crear_expediente()
+    director = cliente_de(personas.director)
+    respuesta = director.get("/api/v1/expedientes", {"subproceso": "FASE_INVENTADA"})
+    assert respuesta.status_code == 400 and respuesta.json()["codigo"] == "TIPO_NO_REGISTRADO"
+    otro = director.get("/api/v1/expedientes",
+                        {"procedimiento": "BACHILLER", "subproceso": "FASE_A"})
+    assert otro.status_code == 400
+    assert director.get("/api/v1/expedientes", {"subproceso": "FASE_A"}).status_code == 200

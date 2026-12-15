@@ -440,9 +440,13 @@ def test_notificaciones_de_observacion_y_decision_por_el_puerto(
     llevar_a_revision(expediente.id, personas.estudiante, personas.mesa, FECHA)
     cliente_de(personas.director).post(f"/api/v1/expedientes/{expediente.id}/observaciones",
                                        {"observaciones": ["Falta firma"]}, format="json")
-    assert [(n.tipo, n.destinatario_id) for n in canal.enviadas] == [
+    assert [(n.tipo, n.destinatario_id) for n in canal.enviadas if n.tipo != "ETAPA_ASIGNADA"] == [
         ("OBSERVACION", personas.estudiante.pk)
     ]
+    # FR-024: al recibir Mesa de Partes el expediente, la etapa llega al Director (responsable
+    # por rol en su escuela) y se informa al estudiante.
+    asignadas = {n.destinatario_id for n in canal.enviadas if n.tipo == "ETAPA_ASIGNADA"}
+    assert {personas.director.pk, personas.estudiante.pk} <= asignadas
     canal.enviadas.clear()
     comision = cliente_de(personas.comision)
     documento = emitir(comision, expediente.id)
@@ -461,7 +465,7 @@ def test_notificaciones_de_observacion_y_decision_por_el_puerto(
                               "documento_id": documento}, format="json")
     assert aceptada.status_code == 201
     assert estado(expediente).estado == "DENEGADO" and estado(expediente).cerrado_en
-    assert [(n.tipo, n.destinatario_id) for n in canal.enviadas] == [
+    assert [(n.tipo, n.destinatario_id) for n in canal.enviadas if n.tipo == "DECISION"] == [
         ("DECISION", personas.estudiante.pk)
     ]
 

@@ -53,25 +53,49 @@ def validar_nombre_rol(rol: str) -> None:
         raise ValueError("POSTGRES_APP_USER debe tener solo minúsculas, dígitos y '_'.")
 
 
+# Columna de pg_roles y atributo de ALTER ROLE que el rol de la aplicación nunca debe tener.
+ATRIBUTOS = (
+    ("rolsuper", "SUPERUSER"), ("rolcreatedb", "CREATEDB"), ("rolcreaterole", "CREATEROLE"),
+    ("rolreplication", "REPLICATION"), ("rolbypassrls", "BYPASSRLS"),
+)
+
+
 def asegurar_rol(cursor: Any, rol: str, verificador_clave: str | None) -> bool:
     """Crea o actualiza el rol con LOGIN y sin atributos privilegiados. `verificador_clave` es
     el hash SCRAM calculado en el cliente (la clave nunca viaja en texto plano), o None para un
     rol sin inicio de sesión (pruebas). Devuelve True si el rol se creó."""
     validar_nombre_rol(rol)
-    cursor.execute("SELECT current_user")
-    if cursor.fetchone()[0] == rol:
+    cursor.execute(
+        f"SELECT current_user, {', '.join(c for c, _ in ATRIBUTOS)} FROM pg_roles "
+        "WHERE rolname = current_user"
+    )
+    actual, *propios = cursor.fetchone()
+    if actual == rol:
         raise ValueError("El rol de la aplicación no puede ser el rol propietario.")
     cursor.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", [rol])
     creado = cursor.fetchone() is None
     if creado:
         cursor.execute(f"CREATE ROLE {_q(rol)}")
-    atributos = "NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS INHERIT"
+    # Un propietario sin SUPERUSER (p. ej. el rol `postgres` de una base gestionada) solo puede
+    # escribir los atributos que él mismo tiene; los demás se omiten (un rol así no puede
+    # otorgarlos) y el resultado se comprueba abajo.
+    superusuario = propios[0]
+    atributos = " ".join(
+        [f"NO{nombre}" for (_, nombre), tiene in zip(ATRIBUTOS, propios, strict=True)
+         if superusuario or tiene] + ["INHERIT"]
+    )
     if verificador_clave is None:
         cursor.execute(f"ALTER ROLE {_q(rol)} WITH NOLOGIN {atributos}")
     else:
         cursor.execute(
             f"ALTER ROLE {_q(rol)} WITH LOGIN {atributos} PASSWORD %s", [verificador_clave]
         )
+    cursor.execute(
+        f"SELECT {' OR '.join(c for c, _ in ATRIBUTOS)} FROM pg_roles WHERE rolname = %s",
+        [rol],
+    )
+    if cursor.fetchone()[0]:
+        raise ValueError(f"El rol {rol} conserva atributos privilegiados.")
     return creado
 
 

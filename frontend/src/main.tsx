@@ -1,16 +1,22 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { createBrowserRouter, RouterProvider } from "react-router";
 
-import { Esqueleto } from "./app/Esqueleto";
+import { Proveedores } from "./app/proveedores";
+import { rutas } from "./app/rutas";
+import "./compartido/estilos.css";
 
-// Punto de entrada. Las rutas, los proveedores y la sesión se agregan en la fase fundacional (T054).
 const raiz = document.getElementById("raiz");
 if (raiz === null) {
   throw new Error("No se encontró el elemento raíz de la aplicación.");
 }
 
+const enrutador = createBrowserRouter(rutas);
+
 createRoot(raiz).render(
   <StrictMode>
-    <Esqueleto />
+    <Proveedores>
+      <RouterProvider router={enrutador} />
+    </Proveedores>
   </StrictMode>,
 );

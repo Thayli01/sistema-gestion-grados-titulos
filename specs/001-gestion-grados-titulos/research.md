@@ -335,8 +335,12 @@ servicios simulados) siguen definidos aquí y no en la Constitución.
   - **Particiones anuales**: `auditoria_crear_particion_anual(año)` crea la partición del año con
     su trigger contra `TRUNCATE`. Debe crearse antes de que llegue el primer registro de ese año;
     si la partición por defecto ya tiene filas de ese rango, PostgreSQL no la crea, y nunca se
-    mueven ni borran registros para lograrlo. Su creación periódica queda para el mantenimiento,
-    junto con la retención (pendiente). Se auditan: inicio y
+    mueven ni borran registros para lograrlo. **Decisión del 2026-12-13 (alternativa B)**: el
+    `migrador`, con el rol propietario, crea en cada despliegue la partición del año actual y la
+    del siguiente (`preparar_particiones_auditoria`, idempotente); si la partición por defecto ya
+    tiene registros de un año, lo informa y no la crea. El `programador` no recibe la clave del
+    propietario: solo comprueba que existan y avisa si falta alguna (T179). La retención sigue
+    pendiente. Se auditan: inicio y
   cierre de sesión, intentos de acceso denegado, cambio de rol activo, toda transición de etapa,
   registro de recepción física, carga y descarga de documentos, registro de observaciones,
   dictámenes, calificaciones y decisiones, y cambios en catálogos, usuarios y roles. Cada registro
@@ -951,7 +955,7 @@ del alcance de este plan:
   de los respaldos (R9, R16; Constitución, pendiente 3);
 - los porcentajes de cobertura definitivos y si alguno será bloqueante (R13; no forman parte de
   la Constitución);
-- los 17 aspectos de la normativa listados en spec.md (incluidos el tratamiento administrativo
+- los 19 aspectos de la normativa listados en spec.md (incluidos el tratamiento administrativo
   del segundo desaprobado y el trámite de título en tesis grupales).
 
 ## Fuentes consultadas para R16 (diciembre de 2026)

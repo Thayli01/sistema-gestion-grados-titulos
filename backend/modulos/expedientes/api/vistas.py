@@ -34,6 +34,7 @@ from modulos.expedientes.aplicacion.casos_uso import (
 from modulos.expedientes.aplicacion.puertos import Actor, FiltroBandeja
 from modulos.expedientes.infraestructura.composicion import caso
 from modulos.identidad.dominio.permisos import Accion
+from modulos.plazos.infraestructura.consultas import alerta_por_etapa, alertas_del_expediente
 
 from . import serializadores as s
 
@@ -58,7 +59,9 @@ def actor(request: Request) -> Actor:
 
 def detalle(request: Request, expediente_id: UUID, estado: int = status.HTTP_200_OK) -> Response:
     datos = caso(ConsultarDetalle).ejecutar(actor(request), expediente_id)
-    return Response(s.detalle(datos), status=estado)
+    cuerpo = s.detalle(datos)
+    cuerpo["alertas_plazo"] = alertas_del_expediente(expediente_id)
+    return Response(cuerpo, status=estado)
 
 
 class BandejaVista(APIView):
@@ -71,7 +74,13 @@ class BandejaVista(APIView):
         consulta = caso(ConsultarBandeja)
         total, filas = consulta.ejecutar(actor(request), FiltroBandeja(**filtro.validated_data))
         ahora = consulta.d.reloj.ahora()
-        return Response({"total": total, "resultados": [s.fila(f, ahora) for f in filas]})
+        # Aditivo (T123): alerta registrada por revisar_plazos para la etapa de la fila.
+        alertas = alerta_por_etapa([f.etapa.id for f in filas if f.etapa], ahora)
+        resultados = [
+            {**s.fila(f, ahora), "alerta_plazo": alertas.get(f.etapa.id) if f.etapa else None}
+            for f in filas
+        ]
+        return Response({"total": total, "resultados": resultados})
 
 
 class DetalleVista(APIView):

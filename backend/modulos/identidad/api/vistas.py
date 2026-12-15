@@ -25,7 +25,8 @@ from modulos.identidad.aplicacion.casos_uso import (
     EstadoSesion,
     IniciarSesion,
 )
-from modulos.identidad.dominio.permisos import Asignacion
+from modulos.identidad.dominio.permisos import Asignacion, acciones_de
+from modulos.identidad.infraestructura.sesion import nombres_de_ambito
 
 from .dependencias import caso
 from .permisos import SoloSesion
@@ -40,14 +41,22 @@ class CambioRolSerializer(serializers.Serializer):
     asignacion_id = serializers.UUIDField()
 
 
-def _asignacion(asignacion: Asignacion | None) -> dict[str, Any] | None:
+def _asignacion(
+    asignacion: Asignacion | None, nombres: tuple[dict[int, str], dict[int, str]]
+) -> dict[str, Any] | None:
     if asignacion is None:
         return None
+    facultades, escuelas = nombres
     return {
         "id": str(asignacion.id),
         "rol": asignacion.rol.value,
         "facultad": str(asignacion.facultad_id) if asignacion.facultad_id else None,
+        "facultad_nombre": facultades.get(asignacion.facultad_id)
+        if asignacion.facultad_id else None,
         "escuela": str(asignacion.escuela_id) if asignacion.escuela_id else None,
+        "escuela_nombre": escuelas.get(asignacion.escuela_id)
+        if asignacion.escuela_id else None,
+        "vigente": asignacion.vigente,
     }
 
 
@@ -56,13 +65,18 @@ SESION = OpenApiResponse(description="Sesión: usuario, asignaciones y rol activ
 
 
 def _sesion(estado: EstadoSesion) -> dict[str, Any]:
+    """La sesión con las acciones del rol activo: el frontend arma el menú solo con ellas; los
+    permisos se calculan únicamente aquí (decisión del 2026-12-13)."""
+    nombres = nombres_de_ambito(estado.asignaciones)
+    activo = estado.rol_activo
     return {
         "usuario": {
             "id": str(estado.usuario.id),
             "nombre_completo": estado.usuario.nombre_completo,
         },
-        "asignaciones": [_asignacion(a) for a in estado.asignaciones],
-        "rol_activo": _asignacion(estado.rol_activo),
+        "asignaciones": [_asignacion(a, nombres) for a in estado.asignaciones],
+        "rol_activo": _asignacion(activo, nombres),
+        "acciones": sorted(a.value for a in acciones_de(activo.rol)) if activo else [],
     }
 
 

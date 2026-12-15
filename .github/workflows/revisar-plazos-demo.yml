@@ -1,0 +1,38 @@
+# Programador externo de la demostración temporal en Render (research R7, R16 opción B): cada
+# hora llama a POST /api/v1/interno/tareas/revisar-plazos, que ejecuta el mismo revisar_plazos
+# del servicio programador. Sin los secretos configurados no hace nada.
+#
+# Secretos del repositorio: DEMO_URL_API (https://grados-titulos-api.onrender.com) y
+# DEMO_TOKEN_TAREAS (igual a TAREAS_INTERNAS_TOKEN del servicio en Render).
+name: revisar-plazos-demo
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  revisar-plazos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Llamar a la ruta interna
+        env:
+          URL_API: ${{ secrets.DEMO_URL_API }}
+          TOKEN: ${{ secrets.DEMO_TOKEN_TAREAS }}
+        run: |
+          if [ -z "$URL_API" ] || [ -z "$TOKEN" ]; then
+            echo "Sin DEMO_URL_API o DEMO_TOKEN_TAREAS: no hay demostración que revisar."
+            exit 0
+          fi
+          # Hasta 3 intentos: el servicio gratuito puede tardar en despertar.
+          for intento in 1 2 3; do
+            if curl --silent --show-error --fail --max-time 120 -X POST \
+                 -H "X-Token-Tareas: $TOKEN" "$URL_API/api/v1/interno/tareas/revisar-plazos"; then
+              echo; exit 0
+            fi
+            sleep 20
+          done
+          exit 1

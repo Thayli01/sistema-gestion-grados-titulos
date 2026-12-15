@@ -47,6 +47,9 @@ class ClaseDocumento(models.TextChoices):
     ACTO_ADMINISTRATIVO = "ACTO_ADMINISTRATIVO", "Acto administrativo"
     RESOLUCION = "RESOLUCION", "Resolución"
     ACTA = "ACTA", "Acta"
+    # Sustento que adjunta quien registra el retiro de un integrante (Art. 23); solo lo crea ese
+    # registro, no la carga genérica de documentos.
+    SUSTENTO = "SUSTENTO", "Sustento"
 
 
 class VerificacionExterna(models.TextChoices):

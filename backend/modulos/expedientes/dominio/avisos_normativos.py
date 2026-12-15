@@ -1,7 +1,7 @@
 """Catálogo de avisos normativos (T047; spec, "Aspectos de la normativa pendientes de
 validación"; Constitución, Principio VIII). Python puro.
 
-Cada aviso registra un aspecto pendiente de los 17 de spec.md: código, texto y artículos. El
+Cada aviso registra un aspecto pendiente de los 19 de spec.md: código, texto y artículos. El
 detalle del expediente muestra los que aplican a su procedimiento. Este módulo **no contiene
 ninguna regla que los resuelva**: solo informa.
 """
@@ -123,14 +123,32 @@ AVISOS: tuple[AvisoNormativo, ...] = (
         ("Art. 73",), TITULACION,
     ),
     AvisoNormativo(
-        "ASPECTO_17", "evento de inicio del plazo de la Comisión dictaminadora",
-        "el Art. 11 fija 05 días hábiles para el dictamen de la Comisión; falta verificar si se "
-        "cuentan desde la recepción en la Escuela Profesional o desde la derivación a la "
-        "Comisión. El sistema no elige uno por suposición.",
+        "ASPECTO_17", "evento de inicio del plazo de la Escuela Profesional",
+        "el Art. 11 fija 05 días hábiles para tramitar el expediente a la Comisión dictaminadora "
+        "sin precisar desde qué evento se cuentan; no se calcula ese vencimiento. Los 05 días de "
+        "la Comisión sí se cuentan desde que recibe el expediente.",
         ("Art. 11",), frozenset({BACHILLER}),
+    ),
+    AvisoNormativo(
+        "ASPECTO_18", "resolución del Art. 73 f)",
+        "no consta que el acto resolutivo que aprueba la sustentación (Art. 48) sea la "
+        "\"Resolución de Consejo de Facultad que apruebe la tesis\"; el requisito f) no se "
+        "precarga, lo consigna el titulando y queda pendiente de validación.",
+        ("Art. 28", "Art. 48", "Art. 73 f)"), TITULACION,
+    ),
+    AvisoNormativo(
+        "ASPECTO_19", "reglamento de originalidad",
+        "el Art. 21 remite al Reglamento de originalidad (RCU N.° 039-2021-UNSCH-CU), que no está "
+        "disponible; el porcentaje de similitud se registra sin calificarlo y la constancia del "
+        "Art. 73 l) queda pendiente de validación.",
+        ("Art. 21", "Art. 73 l)"), TITULACION,
     ),
 )
 
 
+# Avisos que no son aspectos normativos de spec.md sino información incompleta en el sistema.
+AVISOS_ADICIONALES: tuple[AvisoNormativo, ...] = ()
+
+
 def avisos_para(procedimiento: str) -> list[AvisoNormativo]:
-    return [a for a in AVISOS if procedimiento in a.procedimientos]
+    return [a for a in (*AVISOS, *AVISOS_ADICIONALES) if procedimiento in a.procedimientos]

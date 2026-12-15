@@ -81,6 +81,7 @@ from .puertos import (
     RecepcionDatos,
     RegistroVisible,
     RepositorioExpedientes,
+    ResponsablesRol,
     SubprocesoDatos,
     UnidadTrabajo,
     Vocabulario,
@@ -115,6 +116,11 @@ EVENTOS_VISIBLES = {
     "SUBPROCESO_ABIERTO": "Fase abierta",
     "SUBPROCESO_CONCLUIDO": "Fase concluida",
     "ESTADO_GENERAL_CAMBIADO": "Cambio de fase del expediente",
+    # Registros propios de los procedimientos (titulación: FR-015, FR-022; Art. 23).
+    "SOLICITUD_CAMBIO_REGISTRADA": "Solicitud de cambio registrada",
+    "RETIRO_INTEGRANTE_REGISTRADO": "Retiro de integrante registrado",
+    "RESOLUCION_RETIRO_REGISTRADA": "Resolución de la Facultad sobre el retiro registrada",
+    "ORIGINALIDAD_REGISTRADA": "Verificación de originalidad registrada",
 }
 
 
@@ -132,6 +138,7 @@ class Dependencias:
     generador: GeneradorCodigoExpediente
     historial: LectorHistorial
     directorio: DirectorioUsuarios
+    responsables: ResponsablesRol | None = None
 
 
 @dataclass(frozen=True)
@@ -151,6 +158,7 @@ class AccionDisponible:
     etiqueta: str
     subproceso_id: UUID | None
     tipo_decision: str | None = None
+    tipo: str = "ORDINARIA"  # TipoTransicion: indica a la interfaz qué ruta usa la acción
 
 
 @dataclass(frozen=True)
@@ -162,6 +170,8 @@ class RequisitoEstado:
     cumplido: bool
     documento: DocumentoDatos | None
     subproceso_id: UUID | None
+    tipo_dato: str = ""
+    validacion_pendiente: str = ""
 
 
 @dataclass(frozen=True)
@@ -219,6 +229,7 @@ class CasoExpediente:
         self, actor: Actor, accion: str, expediente_id: UUID | None, operacion: Callable[[], R]
     ) -> R:
         self._avisos = []
+        self._actor_id: UUID | None = actor.usuario_id
         try:
             with self.d.unidad_trabajo.transaccion():
                 resultado = operacion()
@@ -264,6 +275,8 @@ class CasoExpediente:
             expediente.procedimiento, Vocabulario.NOTIFICACION, tipo
         )
         for destinatario in dict.fromkeys(destinatarios):
+            if destinatario == getattr(self, "_actor_id", None):
+                continue  # quien actúa no se notifica a sí mismo
             self._avisos.append(
                 NotificacionSaliente(destinatario, tipo, mensaje, expediente.id, etapa_id)
             )
@@ -405,12 +418,33 @@ class CasoExpediente:
                 vence=vence,
             )
         )
-        if designados:
+        # FR-024: al llegar a una etapa se notifica a sus responsables (la persona designada o,
+        # si la etapa es de un rol, a quienes lo tienen en el ámbito del expediente) y a los
+        # estudiantes.
+        estudiantes = self._estudiantes(expediente, subproceso)
+        responsables = list(designados)
+        if (
+            not responsables and self.d.responsables is not None
+            and definicion.rol_responsable not in ROLES_DESIGNADOS
+            and definicion.rol_responsable != Rol.ESTUDIANTE.value
+        ):
+            responsables = list(self.d.responsables.usuarios(
+                definicion.rol_responsable, expediente.facultad_id, expediente.escuela_id
+            ))
+        if responsables:
             self._notificar(
-                sorted(designados, key=str), "ETAPA_ASIGNADA",
+                sorted(responsables, key=str), "ETAPA_ASIGNADA",
                 f"Se le asignó la etapa {definicion.nombre} del expediente {expediente.codigo}.",
                 expediente, etapa_id,
             )
+        if self.d.responsables is not None:
+            pendientes = [u for u in estudiantes if u not in set(responsables)]
+            texto = (
+                f"Su expediente {expediente.codigo} requiere su acción: {definicion.nombre}."
+                if definicion.rol_responsable == Rol.ESTUDIANTE.value
+                else f"Su expediente {expediente.codigo} pasó a la etapa {definicion.nombre}."
+            )
+            self._notificar(pendientes, "ETAPA_ASIGNADA", texto, expediente, etapa_id)
         return etapa_id
 
     def _sincronizar_expediente(self, expediente_id: UUID) -> None:
@@ -763,6 +797,30 @@ class EjecutarTransicion(CasoExpediente):
             )
             cambio = self._aplicar(actor, expediente, objetivo, transicion)
             self._auditar(actor, "TRANSICION", expediente.id, cambio.resumen)
+
+        self._en_transaccion(actor, accion, expediente_id, operar)
+
+
+class AplicarTransicionDelProcedimiento(CasoExpediente):
+    """Transición interna de un procedimiento: la que la máquina declara **sin roles** (nunca se
+    ofrece como acción genérica) y que solo ejecuta un caso de uso del procedimiento después de
+    validar sus propias reglas (p. ej. el resultado de la calificación de la sustentación). Exige
+    el ámbito del actor sobre el expediente; no admite transiciones 🔒 ni de envío o recepción."""
+
+    def ejecutar(
+        self, actor: Actor, expediente_id: UUID, accion: str, subproceso_id: UUID | None = None,
+        resumen: Mapping[str, Any] | None = None,
+    ) -> None:
+        def operar() -> None:
+            expediente = self._obtener(expediente_id, bloquear=True)
+            self._exigir(actor, Accion.CONSULTAR_EXPEDIENTE, expediente)
+            subproceso = self._seleccionar(expediente, subproceso_id, actor, bloquear=True)
+            objetivo = self._objetivo(expediente, subproceso)
+            transicion = objetivo.maquina.transicion(objetivo.estado, accion)
+            if transicion.roles or transicion.tipo is not TipoTransicion.ORDINARIA:
+                raise TransicionNoPermitida(f"La acción {accion} no es interna del procedimiento.")
+            cambio = self._aplicar(actor, expediente, objetivo, transicion)
+            self._auditar(actor, "TRANSICION", expediente.id, {**cambio.resumen, **(resumen or {})})
 
         self._en_transaccion(actor, accion, expediente_id, operar)
 
@@ -1174,8 +1232,26 @@ class ConsultarBandeja(CasoExpediente):
     def ejecutar(self, actor: Actor, filtro: FiltroBandeja) -> tuple[int, list[FilaBandeja]]:
         if not puede(actor.asignacion, Accion.CONSULTAR_EXPEDIENTE):
             raise AccesoDenegado("El rol activo no puede consultar expedientes.")
+        if filtro.subproceso:
+            self._validar_subproceso(filtro.subproceso, filtro.procedimiento)
         return self.d.repositorio.bandeja(
             ambito_de(actor, self.d.registro), filtro, self.d.reloj.ahora()
+        )
+
+
+    def _validar_subproceso(self, subproceso: str, procedimiento: str | None) -> None:
+        """Vocabulario extensible (research R2): un tipo de subproceso que ningún procedimiento
+        (o el procedimiento filtrado) inscribe responde 400 TIPO_NO_REGISTRADO."""
+        candidatos = [procedimiento] if procedimiento else self.d.registro.procedimientos()
+        for clave in candidatos:
+            try:
+                self.d.registro.validar_vocabulario(clave, Vocabulario.SUBPROCESO, subproceso)
+                return
+            except ReglaNegocioViolada:
+                continue
+        raise ReglaNegocioViolada(
+            f"La fase {subproceso} no está registrada.", codigo="TIPO_NO_REGISTRADO",
+            campos={"subproceso": [f"{subproceso} no está registrado."]},
         )
 
 
@@ -1215,6 +1291,12 @@ class ConsultarDetalle(CasoExpediente):
             return subprocesos
         return [s for s in subprocesos if s.integrante_usuario_id in (None, actor.usuario_id)]
 
+    def _por_validar(self, expediente: ExpedienteDatos) -> Mapping[str, str]:
+        try:
+            return self.d.registro.definicion(expediente.procedimiento).requisitos_por_validar
+        except Conflicto:
+            return {}
+
     def _detalle(self, actor: Actor, expediente: ExpedienteDatos) -> DetalleExpediente:
         repo = self.d.repositorio
         subprocesos = self._visibles(actor, repo.subprocesos(expediente.id))
@@ -1238,7 +1320,9 @@ class ConsultarDetalle(CasoExpediente):
             if recepciones else None,
             subprocesos=subprocesos,
             etapas=etapas,
-            requisitos=self._requisitos(expediente, subprocesos, documentos),
+            requisitos=self._requisitos(
+                expediente, subprocesos, documentos, self._por_validar(expediente)
+            ),
             observaciones_pendientes=pendientes,
             acciones_disponibles=self._acciones(actor, expediente, subprocesos),
             recepciones=recepciones,
@@ -1250,8 +1334,9 @@ class ConsultarDetalle(CasoExpediente):
     @staticmethod
     def _requisitos(
         expediente: ExpedienteDatos, subprocesos: list[SubprocesoDatos],
-        documentos: list[DocumentoDatos],
+        documentos: list[DocumentoDatos], por_validar: Mapping[str, str] | None = None,
     ) -> list[RequisitoEstado]:
+        por_validar = por_validar or {}
         resultado = []
         for r in expediente.parametros_congelados.get("requisitos", []):
             tipo = r.get("subproceso") or ""
@@ -1270,7 +1355,8 @@ class ConsultarDetalle(CasoExpediente):
                 )
                 resultado.append(RequisitoEstado(
                     r["codigo"], r["descripcion"], r["articulo"], bool(r["obligatorio"]),
-                    documento is not None, documento, sub_id,
+                    documento is not None, documento, sub_id, str(r.get("tipo_dato", "")),
+                    por_validar.get(r["codigo"], ""),
                 ))
         return resultado
 
@@ -1295,7 +1381,9 @@ class ConsultarDetalle(CasoExpediente):
                 continue
             for t in objetivo.maquina.disponibles(objetivo.estado, actor.rol):
                 if self._puede(actor, ACCION_POR_TIPO[t.tipo], expediente):
-                    acciones.append(AccionDisponible(t.accion, t.etiqueta or t.accion, sub_id))
+                    acciones.append(AccionDisponible(
+                        t.accion, t.etiqueta or t.accion, sub_id, tipo=t.tipo.value
+                    ))
             for regla in definicion.decisiones:
                 if (
                     regla.maquina == objetivo.clave and actor.rol in regla.roles
@@ -1304,7 +1392,7 @@ class ConsultarDetalle(CasoExpediente):
                 ):
                     acciones.append(AccionDisponible(
                         "REGISTRAR_DECISION", f"Registrar decisión {regla.tipo}", sub_id,
-                        regla.tipo,
+                        regla.tipo, tipo="DECISION",
                     ))
         return acciones
 

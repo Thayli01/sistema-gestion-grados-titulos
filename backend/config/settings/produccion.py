@@ -20,6 +20,14 @@ DEBUG = False
 SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
 
+# HSTS solo cuando todo el sitio se sirve por HTTPS (lo decide el despliegue); 0: desactivado.
+SECURE_HSTS_SECONDS = int(os.environ.get("SECURE_HSTS_SECONDS", "0") or "0")
+
+# Los datos ficticios nunca se cargan desde el servidor desplegado: la clave común de las cuentas
+# de demostración no debe estar en su entorno (cargar_demo exige además ENTORNO=desarrollo).
+if os.environ.get("DEMO_CLAVE_USUARIOS", "").strip():
+    raise ImproperlyConfigured("DEMO_CLAVE_USUARIOS no debe definirse en produccion.")
+
 # El rol de la conexión se elige siempre de forma explícita: las réplicas usan "aplicacion" y
 # solo el servicio `migrador` usa "propietario" (research R10).
 if not os.environ.get("DB_CONEXION", "").strip():

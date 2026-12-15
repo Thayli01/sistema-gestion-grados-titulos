@@ -10,6 +10,13 @@ from django.urls import URLPattern, URLResolver, include, path
 urlpatterns_api_v1: list[URLPattern | URLResolver] = [
     path("", include("modulos.identidad.api.urls")),
     path("", include("modulos.expedientes.api.urls")),
+    path("", include("modulos.catalogos.api.urls")),
+    path("", include("modulos.bachiller.api.urls")),
+    path("", include("modulos.titulacion.api.urls")),
+    path("", include("modulos.notificaciones.api.urls")),
+    path("", include("modulos.compartido.api.urls")),
+    path("", include("modulos.auditoria.api.urls")),
+    path("", include("modulos.plazos.api.urls")),
 ]
 
 urlpatterns = [

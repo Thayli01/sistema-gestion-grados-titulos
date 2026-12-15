@@ -138,7 +138,8 @@ def test_cambiar_rol_activo_a_un_rol_asignado_y_vigente(cliente, mesa_y_personal
     assert respuesta.status_code == 200
     assert respuesta.json()["rol_activo"] == {
         "id": str(mesa.pk), "rol": "MESA_PARTES", "facultad": str(mesa.facultad_id),
-        "escuela": None,
+        "facultad_nombre": "Facultad Ficticia de Ingeniería", "escuela": None,
+        "escuela_nombre": None, "vigente": True,
     }
     [registro] = auditoria("CAMBIO_ROL_ACTIVO")
     assert registro.rol_activo == "MESA_PARTES"

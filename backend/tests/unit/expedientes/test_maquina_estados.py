@@ -227,8 +227,8 @@ def test_esta_vencida(vence: datetime | None, estado: str, esperado: bool) -> No
     assert esta_vencida(vence, estado, AHORA) is esperado
 
 
-def test_avisos_normativos_son_los_17_aspectos() -> None:
-    assert [a.codigo for a in AVISOS] == [f"ASPECTO_{n:02d}" for n in range(1, 18)]
+def test_avisos_normativos_son_los_19_aspectos() -> None:
+    assert [a.codigo for a in AVISOS] == [f"ASPECTO_{n:02d}" for n in range(1, 20)]
     assert all(a.texto and a.articulos for a in AVISOS)
 
 

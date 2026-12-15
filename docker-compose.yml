@@ -1,6 +1,7 @@
 # Servicios disponibles en Setup (T010): proxy, frontend, backend, postgres y redis, más el
 # servicio restaurador de un solo uso (perfil "restauracion", no lo inicia `docker compose up`).
-# mock-servicios lo agrega T050 y programador lo agrega T166, cuando existe su implementación.
+# mock-servicios (T050) simula los servicios externos; programador (T166) ejecuta las tareas
+# periódicas.
 #
 # Escalamiento horizontal (research R19): backend se ejecuta con BACKEND_REPLICAS réplicas, o con
 #   docker compose up -d --scale backend=N
@@ -121,13 +122,47 @@ services:
       retries: 10
     restart: unless-stopped
 
+  # Servicios externos simulados (T050; research R12; contracts/mock-servicios.yaml): misma
+  # imagen, solo las rutas /mock/v1 (config.settings.mock_servicios), sin base de datos y sin
+  # puerto publicado. Se autentica con MOCK_SERVICIOS_API_KEY; sin clave rechaza todo. Gunicorn
+  # sin registro de accesos: las rutas pueden llevar un DNI.
+  mock-servicios:
+    <<: *backend-base
+    command: ["sh", "-c", "exec gunicorn --bind 0.0.0.0:8001 --workers ${MOCK_SERVICIOS_WORKERS:-2} config.wsgi:application"]
+    environment:
+      <<: *backend-entorno
+      DJANGO_SETTINGS_MODULE: config.settings.mock_servicios
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8001), 2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # Tareas periódicas (T166; research R7): ejecuta las inscritas en docker/programador/tareas.env,
+  # una tras otra. Una sola instancia; usa el rol de la aplicación y documentos en solo lectura.
+  programador:
+    <<: *backend-base
+    command: ["sh", "/programador/bucle.sh"]
+    environment:
+      <<: *backend-entorno
+      DB_CONEXION: aplicacion
+      POSTGRES_PASSWORD: ""
+    volumes:
+      - documentos:/datos/documentos:ro
+      - ./docker/programador:/programador:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
   # Migraciones y rol de la aplicación, una sola vez y antes de iniciar o escalar (research R19):
   #   docker compose run --rm migrador
   # Es el único servicio con la clave del propietario de las tablas (POSTGRES_USER).
   migrador:
     <<: *backend-base
     profiles: ["mantenimiento"]
-    command: ["sh", "-c", "python manage.py migrate && python manage.py preparar_rol_aplicacion"]
+    command: ["sh", "-c", "python manage.py migrate && python manage.py preparar_rol_aplicacion && python manage.py preparar_particiones_auditoria"]
     # La imagen solo copia backend/: el contrato de la API se monta para la prueba de contrato
     # (tests/contract, T022) cuando se ejecuta pytest con este servicio.
     volumes:

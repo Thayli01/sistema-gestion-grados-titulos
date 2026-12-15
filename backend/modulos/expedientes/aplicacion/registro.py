@@ -133,6 +133,9 @@ class RegistroProcedimientos:
     def participantes(self, procedimiento: str) -> ParticipantesExpediente:
         return self._participantes.get(procedimiento, SinParticipantes())
 
+    def procedimientos(self) -> list[str]:
+        return sorted(self._definiciones)
+
     def todos_los_participantes(self) -> list[ParticipantesExpediente]:
         return list(self._participantes.values())
 

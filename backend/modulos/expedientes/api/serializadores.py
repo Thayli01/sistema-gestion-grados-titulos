@@ -136,6 +136,8 @@ def resumen(
         "etapa_actual": etapa.codigo if etapa else None,
         "vence": _fecha(etapa.vence) if etapa else None,
         "vencida": vencida(etapa, ahora),
+        "creado_en": _fecha(expediente.creado_en),
+        "cerrado_en": _fecha(expediente.cerrado_en),
     }
 
 
@@ -163,6 +165,7 @@ def documento(d: DocumentoDatos) -> dict[str, Any]:
         "numero": d.numero or None,
         "fecha_emision": d.fecha_emision.isoformat() if d.fecha_emision else None,
         "verificacion_externa": d.verificacion_externa or None,
+        "datos": dict(d.datos) if d.datos else None,
         "subido_en": _fecha(d.subido_en), "vigente": d.vigente,
         "reemplazado_por_id": _texto(d.reemplazado_por_id),
     }
@@ -203,14 +206,18 @@ def _subproceso(
 def _requisito(r: RequisitoEstado) -> dict[str, Any]:
     return {
         "codigo": r.codigo, "descripcion": r.descripcion, "articulo": r.articulo,
-        "obligatorio": r.obligatorio, "cumplido": r.cumplido,
+        "obligatorio": r.obligatorio, "cumplido": r.cumplido, "tipo_dato": r.tipo_dato or None,
         "documento": documento(r.documento) if r.documento else None,
         "subproceso_id": _texto(r.subproceso_id),
+        "validacion_pendiente": r.validacion_pendiente or None,
     }
 
 
 def _accion(a: AccionDisponible) -> dict[str, Any]:
-    datos = {"accion": a.accion, "etiqueta": a.etiqueta, "subproceso_id": _texto(a.subproceso_id)}
+    datos = {
+        "accion": a.accion, "etiqueta": a.etiqueta, "subproceso_id": _texto(a.subproceso_id),
+        "tipo": a.tipo,
+    }
     if a.tipo_decision:
         datos["tipo_decision"] = a.tipo_decision
     return datos
@@ -226,7 +233,7 @@ def detalle(d: DetalleExpediente) -> dict[str, Any]:
     )
     datos.update({
         "subprocesos": [_subproceso(s, d.expediente, etapas, d.ahora) for s in d.subprocesos],
-        "alertas_plazo": [],  # AlertaPlazo se agrega en US4 (T117)
+        "alertas_plazo": [],  # las agrega la vista (`alertas_del_expediente`, T122)
         "etapas": [etapa(e, subprocesos, d.ahora) for e in d.etapas],
         "requisitos": [_requisito(r) for r in d.requisitos],
         "observaciones_pendientes": [observacion(o) for o in d.observaciones_pendientes],

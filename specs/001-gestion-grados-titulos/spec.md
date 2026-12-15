@@ -491,9 +491,18 @@ universidad los aclare.
     conjunto o uno cada uno. El sistema modela provisionalmente un trámite de título por
     integrante dentro del expediente de titulación compartido, pendiente de confirmar con el
     procedimiento administrativo de la UNSCH.
-17. **Evento de inicio del plazo de la Comisión dictaminadora**: el Art. 11 fija 05 días hábiles
-    para el dictamen de la Comisión, pero no se ha verificado con su texto si se cuentan desde la
-    recepción del expediente en la Escuela Profesional (ejemplo de FR-006b) o desde su derivación
-    a la Comisión (data-model, §5.1). Pendiente de verificación normativa: la regla de plazo de
-    bachiller declara su evento de inicio cuando se confirme (research R5), y el sistema no elige
-    uno por suposición.
+17. **Evento de inicio del plazo de la Escuela Profesional (Art. 11)**: el Art. 11 fija 05 días
+   hábiles para que la Escuela tramite el expediente a la Comisión dictaminadora, sin precisar desde
+   qué evento se cuentan; no se calcula ese vencimiento. Los 05 días de la Comisión se cuentan desde
+   que recibe el expediente (resuelto el 2026-12-13).
+18. **Resolución del Art. 73 f)**: el Art. 73 f) pide "el número y fecha de Resolución de Consejo
+    de Facultad que apruebe la tesis"; el Art. 28 exige que la aprobación de la tesis se avale con
+    un acto administrativo y el Art. 48 habla del acto resolutivo de la facultad que aprueba la
+    sustentación. No consta que sean la misma resolución. Mientras no se valide, el sistema no
+    precarga el requisito f): lo consigna el titulando y queda marcado como pendiente de
+    validación.
+19. **Reglamento de originalidad**: el Art. 21 y la definición de "Valoración de las tesis"
+    remiten al Reglamento de originalidad (RCU N.° 039-2021-UNSCH-CU), que no está en el
+    repositorio. El sistema registra el porcentaje de similitud y la constancia del servicio
+    simulado sin calificarlos; la copia de la constancia del Art. 73 l) se acepta como documento
+    adjunto pendiente de validación de originalidad.

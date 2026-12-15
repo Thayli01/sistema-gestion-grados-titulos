@@ -48,7 +48,7 @@ class CanalEnMemoria:
 def canal(monkeypatch: pytest.MonkeyPatch) -> CanalEnMemoria:
     """Sustituye el adaptador de consola por uno en memoria para inspeccionar el puerto."""
     canal = CanalEnMemoria()
-    monkeypatch.setattr(composicion, "CanalConsola", lambda: canal)
+    monkeypatch.setattr(composicion, "CanalSistema", lambda: canal)
     return canal
 
 

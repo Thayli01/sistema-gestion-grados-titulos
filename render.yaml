@@ -1,0 +1,117 @@
+# Blueprint de Render: demostración TEMPORAL con datos ficticios (research R16, opción B de
+# contingencia). No es la instalación institucional. Guía: deploy/demo-render/README.md.
+#
+# - Los valores con `sync: false` se escriben en el panel de Render al crear el Blueprint; nunca
+#   se versionan. `generateValue: true` lo genera Render.
+# - Si Render asigna a la API otro nombre que grados-titulos-api.onrender.com, corrija el destino
+#   de la reescritura /api/* del frontend.
+services:
+  # API (Django + Gunicorn). Los servicios externos simulados corren en el mismo contenedor, solo
+  # en 127.0.0.1:8001 (no se publican). Nunca migra al arrancar: se migra desde la máquina local
+  # con el rol propietario (guía, paso 4); este servicio solo recibe el rol de la aplicación.
+  - type: web
+    name: grados-titulos-api
+    runtime: docker
+    plan: free
+    region: virginia
+    dockerfilePath: ./docker/backend.Dockerfile
+    dockerContext: .
+    dockerCommand: >-
+      sh -c 'DJANGO_SETTINGS_MODULE=config.settings.mock_servicios gunicorn
+      --bind 127.0.0.1:8001 --workers "${MOCK_SERVICIOS_WORKERS:-1}" config.wsgi:application &
+      exec gunicorn --config config/gunicorn.conf.py config.wsgi:application'
+    autoDeploy: false
+    envVars:
+      - key: ENTORNO
+        value: produccion
+      # Render la pasa como argumento de construcción: imagen sin pytest, ruff ni mypy.
+      - key: INSTALAR_DESARROLLO
+        value: "false"
+      - key: SECRET_KEY
+        generateValue: true
+      # grados-titulos-api.onrender.com (el host que recibe la API, también por la reescritura).
+      - key: ALLOWED_HOSTS
+        sync: false
+      # https://<frontend>.onrender.com (el origen que ve el navegador).
+      - key: CSRF_TRUSTED_ORIGINS
+        sync: false
+      - key: DB_CONEXION
+        value: aplicacion
+      # Supabase, "Session pooler" (IPv4): aws-0-<región>.pooler.supabase.com
+      - key: POSTGRES_HOST
+        sync: false
+      - key: POSTGRES_PORT
+        value: "5432"
+      - key: POSTGRES_DB
+        value: postgres
+      - key: POSTGRES_POOLER_PROYECTO
+        sync: false
+      - key: POSTGRES_SSLMODE
+        value: require
+      - key: POSTGRES_APP_USER
+        value: grados_titulos_app
+      - key: POSTGRES_APP_PASSWORD
+        sync: false
+      - key: POSTGRES_MAX_CONNECTIONS
+        value: "60"
+      - key: BACKEND_REPLICAS
+        value: "1"
+      - key: GUNICORN_WORKERS
+        value: "2"
+      - key: MOCK_SERVICIOS_WORKERS
+        value: "1"
+      # Upstash: rediss://default:<clave>@<host>:6379 (solo caché de catálogos; sin Redis, los
+      # catálogos se leen de PostgreSQL).
+      - key: REDIS_URL
+        sync: false
+      # Documentos en Supabase Storage (API S3): persisten fuera del contenedor.
+      - key: STORAGE_BACKEND
+        value: s3
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_ENDPOINT_URL
+        sync: false
+      - key: S3_REGION
+        sync: false
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: S3_ESTILO_DIRECCION
+        value: path
+      - key: MOCK_SERVICIOS_URL
+        value: http://127.0.0.1:8001
+      - key: MOCK_SERVICIOS_API_KEY
+        generateValue: true
+      # El mismo valor que el secreto DEMO_TOKEN_TAREAS de GitHub (revisar_plazos cada hora).
+      - key: TAREAS_INTERNAS_TOKEN
+        sync: false
+
+  # Frontend: archivos estáticos. /api/* se reescribe a la API, así el navegador solo habla con
+  # este origen y la cookie de sesión es de primera parte (SameSite=Lax; research R16).
+  - type: web
+    name: grados-titulos-demo
+    runtime: static
+    buildCommand: cd frontend && npm ci --no-audit --no-fund && npm run build
+    staticPublishPath: frontend/dist
+    autoDeploy: false
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+    routes:
+      - type: rewrite
+        source: /api/*
+        destination: https://grados-titulos-api.onrender.com/api/*
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    headers:
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: same-origin

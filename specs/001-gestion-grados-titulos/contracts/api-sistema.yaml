@@ -85,6 +85,34 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/EstadoPreparacion" }
+  /interno/tareas/revisar-plazos:
+    post:
+      tags: [Operación]
+      summary: Ejecutar revisar_plazos desde un programador externo (research R16, opción B)
+      description: |
+        Solo para despliegues sin tareas programadas propias (demostración temporal): un
+        programador externo la llama cada hora. Ejecuta el mismo `revisar_plazos` del servicio
+        `programador`, con su bloqueo consultivo y su registro en EjecucionTarea. No usa sesión
+        ni CSRF: se autentica con la cabecera `X-Token-Tareas` (TAREAS_INTERNAS_TOKEN). Sin esa
+        variable, o con un token distinto, responde 404. No devuelve datos de expedientes.
+      security: []
+      parameters:
+        - name: X-Token-Tareas
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  estado: { type: string }
+                  alertas_registradas: { type: integer }
+                  notificaciones_creadas: { type: integer }
+        "404": { $ref: "#/components/responses/NoEncontrado" }
   /salud/proceso:
     get:
       tags: [Operación]
@@ -168,7 +196,7 @@ paths:
         "Identificación en las respuestas de lectura").
       parameters:
         - { name: procedimiento, in: query, schema: { $ref: "#/components/schemas/Procedimiento" } }
-        - { name: subproceso, in: query, schema: { $ref: "#/components/schemas/Subproceso" }, description: solo con procedimiento TITULACION_TESIS }
+        - { name: subproceso, in: query, schema: { $ref: "#/components/schemas/Subproceso" }, description: "solo con procedimiento TITULACION_TESIS (los expedientes sin subprocesos no aparecen); un valor no inscrito responde 400 TIPO_NO_REGISTRADO" }
         - { name: estado, in: query, schema: { type: string } }
         - { name: vencidos, in: query, schema: { type: boolean }, description: "filtra por la condición calculada de vencimiento; no es un estado (FR-025)" }
         - { name: buscar, in: query, schema: { type: string }, description: código, número oficial o nombre }
@@ -184,7 +212,18 @@ paths:
                   total: { type: integer }
                   resultados:
                     type: array
-                    items: { $ref: "#/components/schemas/ExpedienteResumen" }
+                    items:
+                      allOf:
+                        - $ref: "#/components/schemas/ExpedienteResumen"
+                        - type: object
+                          properties:
+                            alerta_plazo:
+                              type: [string, "null"]
+                              enum: [POR_VENCER, VENCIDO, null]
+                              description: |
+                                Aditiva: alerta registrada por revisar_plazos para la etapa de la
+                                fila (la misma que se notificó); VENCIDO prevalece. No cambia el
+                                estado (FR-025).
         "400":
           description: "DATOS_INVALIDOS: un filtro tiene un valor no válido (lista en `campos`)."
           content:
@@ -489,6 +528,13 @@ paths:
                     Obligatorio cuando tipo es RESOLUCION_CAMBIO: la SolicitudCambio que se
                     resuelve (debe estar PENDIENTE y pertenecer al expediente). Si falta, la API
                     responde 400 con código SOLICITUD_CAMBIO_REQUERIDA. No se admite con otros tipos.
+                nuevo_docente_id:
+                  type: [string, "null"]
+                  format: uuid
+                  description: |
+                    Aditiva. Solo con RESOLUCION_CAMBIO FAVORABLE: docente que designa el acto
+                    resolutivo; se verifica con el servicio de personal docente (Art. 15 b, 16,
+                    20, 32). Con el cambio de asesor también reemplaza al asesor en el jurado.
       responses:
         "201":
           content:
@@ -558,18 +604,30 @@ paths:
     post:
       tags: [Bachiller]
       summary: Crear solicitud de bachiller en BORRADOR (US1)
-      description: Datos del registro académico se completan con el servicio simulado.
+      description: |
+        Solo con rol activo ESTUDIANTE y ficha de estudiante. Antes de crearla se consulta el
+        registro académico (servicio simulado) para completar los datos y comprobar que el DNI y
+        la escuela coinciden con la ficha. El envío es el genérico POST /expedientes/{id}/enviar.
       responses:
         "201":
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ExpedienteDetalle" }
           description: Creada
+        "400":
+          description: |
+            FICHA_ESTUDIANTE_REQUERIDA, ESTUDIANTE_NO_REGISTRADO (el código no figura en el
+            registro académico) o DATOS_ACADEMICOS_DISCREPANTES (DNI o escuela no coinciden).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProblemaValidacion" }
+        "403": { $ref: "#/components/responses/Prohibido" }
         "409":
-          description: Ya existe una solicitud de bachiller en curso
+          description: "SOLICITUD_EN_CURSO: ya existe una solicitud de bachiller en curso"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problema" }
+        "503": { $ref: "#/components/responses/ServicioNoDisponible" }
 
   /titulacion/expedientes:
     post:
@@ -593,6 +651,13 @@ paths:
                 coasesor: { type: object, additionalProperties: true }
                 segundo_integrante_codigo: { type: string, description: código del segundo tesista (opcional) }
       responses:
+        "403": { $ref: "#/components/responses/ProhibidoExpediente" }
+        "409":
+          description: TITULACION_EN_CURSO, un integrante ya tiene un trámite de titulación en curso
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problema" }
+        "503": { $ref: "#/components/responses/ServicioNoDisponible" }
         "201":
           content:
             application/json:
@@ -603,12 +668,63 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ProblemaValidacion" }
+  /titulacion/docentes:
+    get:
+      tags: [Titulación]
+      summary: Docentes de la facultad con su verificación en el servicio de personal docente (aditiva)
+      description: |
+        Para proponer el asesor y nominar el jurado. `verificacion` y `puede_ser_asesor` vienen
+        del servicio simulado de personal docente (research R12); son nulos si no respondió.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: { type: string, format: uuid }
+                    nombre: { type: string }
+                    verificacion: { type: [object, "null"], additionalProperties: true }
+                    puede_ser_asesor: { type: [boolean, "null"] }
+        "403": { $ref: "#/components/responses/Prohibido" }
+  /titulacion/{id}/proyecto:
+    parameters: [ { $ref: "#/components/parameters/ExpedienteId" } ]
+    get:
+      tags: [Titulación]
+      summary: Proyecto de tesis, jurado vigente y sustentaciones del expediente (aditiva)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  titulo: { type: string }
+                  linea_investigacion: { type: string }
+                  enfoque: { type: string, enum: [CUALITATIVO, CUANTITATIVO, MIXTO] }
+                  asesor_id: { type: string, format: uuid }
+                  asesor: { type: string }
+                  inscrito_en: { type: [string, "null"], format: date-time }
+                  url_repositorio: { type: [string, "null"] }
+                  jurado: { $ref: "#/components/schemas/Jurado" }
+                  sustentaciones:
+                    type: array
+                    items: { $ref: "#/components/schemas/Sustentacion" }
+        "403": { $ref: "#/components/responses/ProhibidoExpediente" }
+        "404": { $ref: "#/components/responses/ExpedienteNoEncontrado" }
   /titulacion/{id}/jurado:
     parameters: [ { $ref: "#/components/parameters/ExpedienteId" } ]
     get:
       tags: [Titulación]
       summary: Jurado vigente y sugerencia de presidente
       responses:
+        "403": { $ref: "#/components/responses/ProhibidoExpediente" }
+        "404": { $ref: "#/components/responses/ExpedienteNoEncontrado" }
+        "503": { $ref: "#/components/responses/ServicioNoDisponible" }
         "200":
           content:
             application/json:
@@ -634,6 +750,8 @@ paths:
                 acto_nominacion_id: { type: string, format: uuid }
                 justificacion_contratados: { type: string, description: obligatoria si hay docentes contratados (Art. 20) }
       responses:
+        "403": { $ref: "#/components/responses/ProhibidoExpediente" }
+        "409": { $ref: "#/components/responses/TransicionNoPermitida" }
         "200":
           content:
             application/json:
@@ -646,6 +764,19 @@ paths:
           description: No son 3 miembros o el asesor no está incluido
   /titulacion/{id}/solicitudes-cambio:
     parameters: [ { $ref: "#/components/parameters/ExpedienteId" } ]
+    get:
+      tags: [Titulación]
+      summary: Solicitudes de cambio del expediente con su estado y resolución (aditiva)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/SolicitudCambio" }
+        "403": { $ref: "#/components/responses/ProhibidoExpediente" }
+        "404": { $ref: "#/components/responses/ExpedienteNoEncontrado" }
     post:
       tags: [Titulación]
       summary: Solicitar cambio de asesor o de miembro del jurado (FR-022)
@@ -660,8 +791,30 @@ paths:
                 tipo: { type: string, enum: [ASESOR, MIEMBRO_JURADO] }
                 miembro_id: { type: string, format: uuid }
                 justificacion: { type: string, minLength: 20 }
+      description: |
+        Lo solicita un integrante (Art. 18, 33) o, para el cambio de asesor, el propio asesor
+        (renuncia, Art. 33), mientras el proyecto enviado, la ejecución o la sustentación están en
+        curso. Solo registra: el cambio se aplica con la decisión RESOLUCION_CAMBIO.
       responses:
-        "201": { description: Solicitud registrada }
+        "201":
+          description: Solicitud registrada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SolicitudCambio" }
+        "400":
+          description: "DATOS_INVALIDOS: tipo, miembro o justificación no válidos."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProblemaValidacion" }
+        "403": { $ref: "#/components/responses/ProhibidoExpediente" }
+        "404": { $ref: "#/components/responses/ExpedienteNoEncontrado" }
+        "409":
+          description: |
+            SOLICITUD_CAMBIO_DUPLICADA: ya hay una solicitud pendiente igual.
+            TRANSICION_NO_PERMITIDA: el expediente no está en una fase que admita cambios.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problema" }
   /titulacion/{id}/originalidad:
     parameters: [ { $ref: "#/components/parameters/ExpedienteId" } ]
     post:
@@ -687,9 +840,28 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Documento" }
           description: Verificación registrada (o pendiente si el servicio no respondió)
+        "400":
+          description: "DATOS_INVALIDOS: trabajo o documento no válidos."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProblemaValidacion" }
         "403": { $ref: "#/components/responses/Prohibido" }
+        "404": { $ref: "#/components/responses/ExpedienteNoEncontrado" }
   /titulacion/{id}/retiros:
     parameters: [ { $ref: "#/components/parameters/ExpedienteId" } ]
+    get:
+      tags: [Titulación]
+      summary: Retiros registrados del expediente (aditiva)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/RetiroIntegrante" }
+        "403": { $ref: "#/components/responses/ProhibidoExpediente" }
+        "404": { $ref: "#/components/responses/ExpedienteNoEncontrado" }
     post:
       tags: [Titulación]
       summary: Registrar el retiro o cambio de situación de un integrante de una tesis grupal (Art. 23)
@@ -708,13 +880,36 @@ paths:
                 integrante_id: { type: string, format: uuid }
                 motivo: { type: string, minLength: 20 }
                 documento_id: { type: [string, "null"], format: uuid, description: sustento opcional }
+          multipart/form-data:
+            schema:
+              type: object
+              description: |
+                Aditiva: igual que la versión JSON, con el sustento como archivo (PDF, JPG o PNG),
+                que se guarda como documento SUSTENTO del expediente. No se admite junto con
+                `documento_id`.
+              required: [integrante_id, motivo]
+              properties:
+                integrante_id: { type: string, format: uuid }
+                motivo: { type: string, minLength: 20 }
+                archivo: { type: string, format: binary }
       responses:
         "201":
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RetiroIntegrante" }
           description: Retiro registrado; pendiente de resolución de la Facultad
+        "400":
+          description: "DATOS_INVALIDOS o TESIS_INDIVIDUAL: integrante, motivo o sustento no válidos."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProblemaValidacion" }
         "403": { $ref: "#/components/responses/Prohibido" }
+        "404": { $ref: "#/components/responses/ExpedienteNoEncontrado" }
+        "409":
+          description: "RETIRO_YA_REGISTRADO: ese integrante tiene un retiro pendiente de resolución."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problema" }
   /titulacion/retiros/{id}/resolucion:
     post:
       tags: [Titulación]
@@ -740,10 +935,36 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/RetiroIntegrante" }
           description: Resolución registrada
+        "400":
+          description: "DOCUMENTO_DECISION_INVALIDO: no es un documento emitido del expediente con número y fecha."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProblemaValidacion" }
         "403": { $ref: "#/components/responses/Prohibido" }
+        "404": { $ref: "#/components/responses/NoEncontrado" }
+        "409":
+          description: "RETIRO_YA_RESUELTO: la resolución ya fue registrada."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problema" }
 
   /titulacion/{id}/sustentaciones:
     parameters: [ { $ref: "#/components/parameters/ExpedienteId" } ]
+    get:
+      tags: [Titulación]
+      summary: Sustentaciones del expediente con el estado de las calificaciones (aditiva)
+      description: |
+        La nota de cada miembro solo la ve su autor hasta el cierre de la calificación.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Sustentacion" }
+        "403": { $ref: "#/components/responses/ProhibidoExpediente" }
+        "404": { $ref: "#/components/responses/ExpedienteNoEncontrado" }
     post:
       tags: [Titulación]
       summary: Programar sustentación en el subproceso SUSTENTACION (FR-017)
@@ -759,6 +980,13 @@ paths:
                 lugar: { type: string }
                 preside_id: { type: string, format: uuid }
       responses:
+        "400":
+          description: DATOS_INVALIDOS u otra regla de la ruta (ver `codigo`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProblemaValidacion" }
+        "403": { $ref: "#/components/responses/ProhibidoExpediente" }
+        "409": { $ref: "#/components/responses/TransicionNoPermitida" }
         "201":
           description: Programada; incluye advertencias de Art. 35 y 38 si corresponde
           content:
@@ -771,6 +999,8 @@ paths:
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
       responses:
+        "403": { $ref: "#/components/responses/ProhibidoExpediente" }
+        "409": { $ref: "#/components/responses/TransicionNoPermitida" }
         "200":
           content:
             application/json:
@@ -793,6 +1023,13 @@ paths:
                 motivo: { type: string }
                 nueva_fecha_hora: { type: string, format: date-time }
       responses:
+        "400":
+          description: DATOS_INVALIDOS u otra regla de la ruta (ver `codigo`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProblemaValidacion" }
+        "403": { $ref: "#/components/responses/ProhibidoExpediente" }
+        "409": { $ref: "#/components/responses/TransicionNoPermitida" }
         "200":
           content:
             application/json:
@@ -814,6 +1051,13 @@ paths:
               properties:
                 nota: { type: integer, minimum: 0, maximum: 20 }
       responses:
+        "400":
+          description: DATOS_INVALIDOS u otra regla de la ruta (ver `codigo`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProblemaValidacion" }
+        "403": { $ref: "#/components/responses/ProhibidoExpediente" }
+        "409": { $ref: "#/components/responses/TransicionNoPermitida" }
         "200": { description: Calificación registrada }
   /titulacion/sustentaciones/{id}/cerrar:
     post:
@@ -829,6 +1073,7 @@ paths:
               properties:
                 con_observaciones: { type: boolean, default: false }
       responses:
+        "403": { $ref: "#/components/responses/ProhibidoExpediente" }
         "200":
           content:
             application/json:
@@ -852,6 +1097,8 @@ paths:
         devuelve, todavía en BORRADOR. Crear o iniciar el subproceso no aprueba ni confiere el
         título: eso solo ocurre al registrar el acuerdo del Consejo Universitario (🔒).
       responses:
+        "403": { $ref: "#/components/responses/ProhibidoExpediente" }
+        "503": { $ref: "#/components/responses/ServicioNoDisponible" }
         "200":
           content:
             application/json:
@@ -950,21 +1197,96 @@ paths:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
       responses:
         "204": { description: Marcada como leída }
+        "404": { $ref: "#/components/responses/NoEncontrado" }
 
   /admin/usuarios:
     get:
       tags: [Administración]
-      responses: { "200": { description: Lista de usuarios con sus asignaciones de rol } }
+      summary: Usuarios con sus asignaciones de rol, vigentes y revocadas (exige ADMINISTRAR_USUARIOS)
+      parameters:
+        - { name: buscar, in: query, schema: { type: string, maxLength: 100 }, description: "DNI (prefijo), nombres, apellidos o correo; varias palabras deben coincidir todas" }
+        - { name: pagina, in: query, schema: { type: integer, minimum: 1 }, description: 20 usuarios por página }
+      responses:
+        "200":
+          description: Página de usuarios
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total: { type: integer }
+                  resultados:
+                    type: array
+                    items: { $ref: "#/components/schemas/UsuarioAdmin" }
+        "400":
+          description: "DATOS_INVALIDOS: un filtro tiene un valor no válido (lista en `campos`)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProblemaValidacion" }
+        "403": { $ref: "#/components/responses/Prohibido" }
     post:
       tags: [Administración]
-      responses: { "201": { description: Usuario creado } }
+      summary: Crear un usuario activo con su clave inicial (exige ADMINISTRAR_USUARIOS)
+      description: |
+        La clave inicial la escribe el administrador; se valida con los validadores de clave
+        configurados y solo se guarda su hash. Nunca se devuelve ni se registra en la auditoría
+        (decisión del 2026-12-13). El usuario se crea sin roles. Queda auditado como
+        USUARIO_CREADO, sin datos personales.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UsuarioNuevo" }
+      responses:
+        "201":
+          description: Usuario creado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UsuarioAdmin" }
+        "400":
+          description: "DATOS_INVALIDOS: DNI o correo no válidos o ya registrados, campo vacío o clave rechazada (lista en `campos`)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProblemaValidacion" }
+        "403": { $ref: "#/components/responses/Prohibido" }
   /admin/usuarios/{id}/roles:
     post:
       tags: [Administración]
       summary: Asignar rol con ámbito (facultad o escuela)
+      description: |
+        Ámbito obligatorio por rol (data-model §1): `facultad_id` para DECANO, MESA_PARTES,
+        PERSONAL_ADMINISTRATIVO y COMISION_DICTAMINADORA; `escuela_id` para DIRECTOR_ESCUELA y
+        ESTUDIANTE; ninguno para UNIDAD_CGT y ADMINISTRADOR. Un campo que el rol no usa se
+        rechaza. ESTUDIANTE registra la ficha de estudiante (`codigo_estudiante` y la escuela) y
+        ASESOR o JURADO la de docente (`facultad_id`, que no es ámbito de la asignación) si el
+        usuario aún no la tiene. Las fichas se registran a mano y **no están verificadas** con
+        los servicios institucionales (decisión del 2026-12-13). Queda auditado como
+        ROL_ASIGNADO.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
-      responses: { "201": { description: Rol asignado } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AsignacionNueva" }
+      responses:
+        "201":
+          description: Rol asignado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AsignacionRol" }
+        "400":
+          description: "DATOS_INVALIDOS: falta el ámbito que exige el rol, sobra un campo, la facultad o escuela no existe o no está activa, o el código de estudiante no es válido o ya está registrado (lista en `campos`)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProblemaValidacion" }
+        "403": { $ref: "#/components/responses/Prohibido" }
+        "404": { $ref: "#/components/responses/NoEncontrado" }
+        "409":
+          description: "ASIGNACION_DUPLICADA: el usuario ya tiene ese rol vigente con el mismo ámbito."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problema" }
   /admin/asignaciones-rol/{id}/revocar:
     post:
       tags: [Administración]
@@ -972,6 +1294,8 @@ paths:
       description: |
         Marca la asignación como no vigente; no la elimina. Si es el rol activo de una sesión
         abierta, la siguiente solicitud de esa sesión se rechaza. Queda en la auditoría.
+        Nunca se revoca la última asignación ADMINISTRADOR vigente de un usuario activo; un
+        administrador puede revocar la suya solo si queda otro (decisión del 2026-12-13).
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
       responses:
@@ -981,6 +1305,14 @@ paths:
               schema: { $ref: "#/components/schemas/AsignacionRol" }
           description: Revocada
         "403": { $ref: "#/components/responses/Prohibido" }
+        "404": { $ref: "#/components/responses/NoEncontrado" }
+        "409":
+          description: |
+            ASIGNACION_NO_VIGENTE: ya estaba revocada. ULTIMO_ADMINISTRADOR: es la última
+            asignación ADMINISTRADOR vigente.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problema" }
   /admin/tareas/{tarea}/ultima-ejecucion:
     get:
       tags: [Administración]
@@ -1016,18 +1348,55 @@ paths:
           enum: [facultades, escuelas, requisitos, plazos, dias-no-laborables]
     get:
       tags: [Administración]
-      responses: { "200": { description: Elementos del catálogo } }
+      summary: Elementos del catálogo (exige ADMINISTRAR_CATALOGOS)
+      responses:
+        "200": { description: Elementos del catálogo }
+        "403": { $ref: "#/components/responses/Prohibido" }
+        "404": { $ref: "#/components/responses/NoEncontrado" }
     post:
       tags: [Administración]
       summary: Crear elemento; invalida la caché del catálogo (research R11)
-      responses: { "201": { description: Creado } }
+      description: |
+        Queda auditado. Un plazo por escuela solo ajusta un plazo general existente (mismo
+        código). No hay borrado: los elementos se desactivan (`activa`, `vigente`).
+      responses:
+        "201": { description: Creado }
+        "400":
+          description: "DATOS_INVALIDOS: campo obligatorio, opción o valor no válido."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProblemaValidacion" }
+        "403": { $ref: "#/components/responses/Prohibido" }
+        "404": { $ref: "#/components/responses/NoEncontrado" }
+        "409":
+          description: "ELEMENTO_DUPLICADO: ya existe un elemento con ese código o esa fecha."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problema" }
   /admin/catalogos/{catalogo}/{id}:
     parameters:
       - { name: catalogo, in: path, required: true, schema: { type: string } }
       - { name: id, in: path, required: true, schema: { type: string } }
     put:
       tags: [Administración]
-      responses: { "200": { description: Actualizado; no afecta a expedientes en curso } }
+      summary: Modificar elemento (parcial); invalida la caché y queda auditado
+      description: |
+        El código (y el procedimiento y subproceso de un requisito) no se modifica:
+        400 CAMPO_NO_MODIFICABLE. Los expedientes en curso conservan sus parámetros congelados.
+      responses:
+        "200": { description: Actualizado; no afecta a expedientes en curso }
+        "400":
+          description: "DATOS_INVALIDOS o CAMPO_NO_MODIFICABLE."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProblemaValidacion" }
+        "403": { $ref: "#/components/responses/Prohibido" }
+        "404": { $ref: "#/components/responses/NoEncontrado" }
+        "409":
+          description: "ELEMENTO_DUPLICADO."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problema" }
   /auditoria:
     get:
       tags: [Auditoría]
@@ -1037,6 +1406,9 @@ paths:
         - { name: accion, in: query, schema: { type: string } }
         - { name: desde, in: query, schema: { type: string, format: date } }
         - { name: hasta, in: query, schema: { type: string, format: date } }
+      description: |
+        Del más reciente al más antiguo, como máximo 500 registros; las fechas se interpretan
+        en la zona de Lima. La consulta queda auditada (AUDITORIA_CONSULTADA).
       responses:
         "200":
           content:
@@ -1045,6 +1417,12 @@ paths:
                 type: array
                 items: { $ref: "#/components/schemas/RegistroAuditoria" }
           description: OK
+        "400":
+          description: "DATOS_INVALIDOS: filtro no válido."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProblemaValidacion" }
+        "403": { $ref: "#/components/responses/Prohibido" }
 
 components:
   parameters:
@@ -1146,7 +1524,8 @@ components:
              MESA_PARTES, PERSONAL_ADMINISTRATIVO, UNIDAD_CGT, ADMINISTRADOR]
     ClaseDocumento:
       type: string
-      enum: [REQUISITO, CONSTANCIA_RECEPCION, DICTAMEN, ACTO_ADMINISTRATIVO, RESOLUCION, ACTA]
+      enum: [REQUISITO, CONSTANCIA_RECEPCION, DICTAMEN, ACTO_ADMINISTRATIVO, RESOLUCION, ACTA, SUSTENTO]
+      description: "SUSTENTO (aditiva): archivo adjunto al registrar el retiro de un integrante; no se carga con POST /expedientes/{id}/documentos." 
     TipoDecision:
       type: string
       description: |
@@ -1164,7 +1543,66 @@ components:
         id: { type: string, format: uuid }
         rol: { $ref: "#/components/schemas/Rol" }
         facultad: { type: [string, "null"] }
+        facultad_nombre: { type: [string, "null"] }
         escuela: { type: [string, "null"] }
+        escuela_nombre: { type: [string, "null"] }
+        vigente: { type: boolean }
+    Accion:
+      type: string
+      description: Acción general de un rol (identidad/dominio/permisos.py).
+      enum: [CONSULTAR_EXPEDIENTE, CREAR_EXPEDIENTE, ADJUNTAR_DOCUMENTO, ENVIAR_EXPEDIENTE,
+             SUBSANAR_OBSERVACION, REGISTRAR_RECEPCION_FISICA, REVISAR_DOCUMENTACION,
+             REGISTRAR_OBSERVACION, REGISTRAR_DECISION, TRANSITAR_ETAPA, ADMINISTRAR_CATALOGOS,
+             ADMINISTRAR_USUARIOS, CONSULTAR_AUDITORIA]
+    UsuarioNuevo:
+      type: object
+      required: [dni, nombres, apellido_paterno, apellido_materno, correo, clave]
+      properties:
+        dni: { type: string, pattern: "^[0-9]{8}$" }
+        nombres: { type: string, maxLength: 120 }
+        apellido_paterno: { type: string, maxLength: 120 }
+        apellido_materno: { type: string, maxLength: 120 }
+        correo: { type: string, format: email, maxLength: 254 }
+        clave: { type: string, format: password, writeOnly: true, description: Clave inicial; nunca se devuelve }
+    AsignacionNueva:
+      type: object
+      required: [rol]
+      properties:
+        rol: { $ref: "#/components/schemas/Rol" }
+        facultad_id: { type: [integer, "null"] }
+        escuela_id: { type: [integer, "null"] }
+        codigo_estudiante: { type: [string, "null"], maxLength: 20, pattern: "^[A-Za-z0-9-]{1,20}$" }
+    UsuarioAdmin:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        dni: { type: string }
+        nombres: { type: string }
+        apellido_paterno: { type: string }
+        apellido_materno: { type: string }
+        correo: { type: string }
+        activo: { type: boolean }
+        asignaciones:
+          type: array
+          description: Vigentes primero; las revocadas se conservan.
+          items: { $ref: "#/components/schemas/AsignacionRol" }
+        ficha_estudiante:
+          oneOf:
+            - type: object
+              properties:
+                codigo: { type: string }
+                escuela: { type: string }
+                escuela_nombre: { type: string }
+                verificada: { type: boolean, description: "Siempre false hasta que exista la verificación institucional" }
+            - { type: "null" }
+        ficha_docente:
+          oneOf:
+            - type: object
+              properties:
+                facultad: { type: string }
+                facultad_nombre: { type: string }
+                verificada: { type: boolean, description: "Siempre false hasta que exista la verificación institucional" }
+            - { type: "null" }
     Sesion:
       type: object
       properties:
@@ -1182,6 +1620,13 @@ components:
             iniciar sesión; con varias es nulo hasta elegirla en PUT /auth/rol-activo, y toda
             ruta que exige rol activo responde 403 ROL_ACTIVO_REQUERIDO mientras tanto.
           oneOf: [ { $ref: "#/components/schemas/AsignacionRol" }, { type: "null" } ]
+        acciones:
+          type: array
+          description: |
+            Acciones generales del rol activo (vacía sin rol activo). El frontend arma el menú solo
+            con ellas; los permisos se calculan únicamente en el backend, que los vuelve a
+            comprobar en cada solicitud (decisión del 2026-12-13).
+          items: { $ref: "#/components/schemas/Accion" }
     ExpedienteResumen:
       type: object
       properties:
@@ -1204,6 +1649,8 @@ components:
         etapa_actual: { type: [string, "null"] }
         vence: { type: [string, "null"], format: date-time }
         vencida: { type: boolean, description: "calculada: la etapa actual pasó su vencimiento; no cambia el estado (FR-025)" }
+        creado_en: { type: string, format: date-time, description: fecha de registro de la solicitud }
+        cerrado_en: { type: [string, "null"], format: date-time, description: fecha en que llegó a un estado final }
     ExpedienteDetalle:
       allOf:
         - $ref: "#/components/schemas/ExpedienteResumen"
@@ -1229,7 +1676,14 @@ components:
                   articulo: { type: string }
                   obligatorio: { type: boolean }
                   cumplido: { type: boolean }
+                  tipo_dato: { type: [string, "null"], enum: [ARCHIVO_PDF, ARCHIVO_IMAGEN, DATO, VERIFICACION_EXTERNA, null], description: "VERIFICACION_EXTERNA: se verifica con un servicio externo (reintentable)" }
                   documento: { oneOf: [ { $ref: "#/components/schemas/Documento" }, { type: "null" } ] }
+                  subproceso_id: { $ref: "#/components/schemas/SubprocesoRef" }
+                  validacion_pendiente:
+                    type: [string, "null"]
+                    description: |
+                      Aditiva. Si no es null, presentar el requisito no equivale a cumplimiento
+                      validado: el texto indica qué falta validar (p. ej. Art. 73 f) y l)).
             observaciones_pendientes:
               type: array
               items: { $ref: "#/components/schemas/Observacion" }
@@ -1242,6 +1696,15 @@ components:
                   accion: { type: string }
                   etiqueta: { type: string }
                   subproceso_id: { type: [string, "null"], format: uuid, description: valor que se envía con la acción }
+                  tipo:
+                    type: string
+                    enum: [ENVIO, RECEPCION, OBSERVACION, SUBSANACION, ORDINARIA, DECISION]
+                    description: |
+                      Indica la ruta de la acción: ENVIO → POST /expedientes/{id}/enviar;
+                      RECEPCION → POST /mesa-partes/recepciones; OBSERVACION → POST
+                      /expedientes/{id}/observaciones; SUBSANACION y ORDINARIA → POST
+                      /expedientes/{id}/transiciones; DECISION → POST /expedientes/{id}/decisiones
+                  tipo_decision: { type: string, description: solo en DECISION }
             recepciones:
               type: array
               items: { $ref: "#/components/schemas/RecepcionFisica" }
@@ -1308,13 +1771,32 @@ components:
             auditoria_reincorporada: { type: integer }
             referencias_sin_entidad: { type: integer }
         error: { type: [string, "null"] }
+    SolicitudCambio:
+      type: object
+      description: Solicitud de cambio de asesor o de miembro del jurado (FR-022; Art. 18, 33)
+      properties:
+        id: { type: string, format: uuid }
+        tipo: { type: string, enum: [ASESOR, MIEMBRO_JURADO] }
+        miembro_id: { type: [string, "null"], format: uuid }
+        miembro: { type: [string, "null"] }
+        solicitante: { type: string }
+        rol_solicitante: { type: string }
+        justificacion: { type: string }
+        estado: { type: string, enum: [PENDIENTE, RESUELTA_FAVORABLE, RESUELTA_DESFAVORABLE] }
+        creada_en: { type: string, format: date-time }
+        resolucion_id: { type: [string, "null"], format: uuid }
+        reemplazo: { type: [string, "null"], description: docente designado por el acto resolutivo }
+        resuelta_en: { type: [string, "null"], format: date-time }
     RetiroIntegrante:
       type: object
       description: Registro del retiro de un integrante; no decide la continuidad (Art. 23)
       properties:
         id: { type: string, format: uuid }
         integrante_id: { type: string, format: uuid }
+        integrante: { type: string, description: "aditiva: nombre del integrante" }
         motivo: { type: string }
+        sustento_id: { type: [string, "null"], format: uuid, description: "aditiva: documento de sustento" }
+        rol_activo: { type: string, description: "aditiva: rol con que se registró" }
         registrado_en: { type: string, format: date-time }
         estado: { type: string, enum: [PENDIENTE_RESOLUCION, RESOLUCION_REGISTRADA] }
         resolucion: { oneOf: [ { $ref: "#/components/schemas/Documento" }, { type: "null" } ] }
@@ -1338,6 +1820,7 @@ components:
         numero: { type: [string, "null"] }
         fecha_emision: { type: [string, "null"], format: date }
         verificacion_externa: { type: [string, "null"], enum: [PENDIENTE, VERIFICADO, RECHAZADO, NO_DISPONIBLE, null] }
+        datos: { type: [object, "null"], additionalProperties: true, description: "Datos consignados del requisito (tipo DATO, p. ej. {valor}) o número de recibo (VERIFICACION_EXTERNA)" }
         subido_en: { type: string, format: date-time }
         vigente: { type: boolean, description: "false si una versión posterior lo reemplazó (data-model.md §3, \"Versiones\")" }
         reemplazado_por_id: { type: [string, "null"], format: uuid }
@@ -1418,7 +1901,7 @@ components:
       type: object
       required: [codigo, mensaje]
       properties:
-        codigo: { type: string, examples: [TRANSICION_NO_PERMITIDA, MAXIMO_RONDAS_OBSERVACION, SUBPROCESO_REQUERIDO, SOLICITUD_CAMBIO_REQUERIDA, MANEJADOR_NO_REGISTRADO, VERIFICADOR_NO_REGISTRADO, PROCEDIMIENTO_NO_REGISTRADO, TIPO_NO_REGISTRADO, EXPEDIENTE_OCUPADO, ARCHIVO_FORMATO_NO_PERMITIDO, ARCHIVO_DEMASIADO_GRANDE, SERVICIO_EXTERNO_NO_DISPONIBLE, ALMACENAMIENTO_NO_DISPONIBLE, ALMACENAMIENTO_ACCESO_DENEGADO, NO_AUTENTICADO, CREDENCIALES_INVALIDAS, ACCESO_DENEGADO, ROL_ACTIVO_REQUERIDO, ROL_NO_ASIGNADO, DATOS_INVALIDOS, CAMPO_NO_ADMITIDO, DOCUMENTO_DECISION_INVALIDO, REQUISITO_FALTANTE, FECHA_OFICIAL_FUTURA, NO_ENCONTRADO, OBSERVACIONES_PENDIENTES, OBSERVACION_YA_LEVANTADA, DECISION_DUPLICADA, RECEPCION_DUPLICADA, VERIFICACION_NO_APLICA] }
+        codigo: { type: string, examples: [TRANSICION_NO_PERMITIDA, MAXIMO_RONDAS_OBSERVACION, SUBPROCESO_REQUERIDO, SOLICITUD_CAMBIO_REQUERIDA, MANEJADOR_NO_REGISTRADO, VERIFICADOR_NO_REGISTRADO, PROCEDIMIENTO_NO_REGISTRADO, TIPO_NO_REGISTRADO, EXPEDIENTE_OCUPADO, ARCHIVO_FORMATO_NO_PERMITIDO, ARCHIVO_DEMASIADO_GRANDE, SERVICIO_EXTERNO_NO_DISPONIBLE, ALMACENAMIENTO_NO_DISPONIBLE, ALMACENAMIENTO_ACCESO_DENEGADO, NO_AUTENTICADO, CREDENCIALES_INVALIDAS, ACCESO_DENEGADO, ROL_ACTIVO_REQUERIDO, ROL_NO_ASIGNADO, DATOS_INVALIDOS, CAMPO_NO_ADMITIDO, DOCUMENTO_DECISION_INVALIDO, REQUISITO_FALTANTE, FECHA_OFICIAL_FUTURA, NO_ENCONTRADO, OBSERVACIONES_PENDIENTES, OBSERVACION_YA_LEVANTADA, DECISION_DUPLICADA, RECEPCION_DUPLICADA, VERIFICACION_NO_APLICA, ASIGNACION_DUPLICADA, ASIGNACION_NO_VIGENTE, ULTIMO_ADMINISTRADOR, FICHA_ESTUDIANTE_REQUERIDA, ESTUDIANTE_NO_REGISTRADO, DATOS_ACADEMICOS_DISCREPANTES, SOLICITUD_EN_CURSO] }
         mensaje: { type: string, description: Mensaje claro para el usuario (FR-032) }
     EstadoPreparacion:
       type: object

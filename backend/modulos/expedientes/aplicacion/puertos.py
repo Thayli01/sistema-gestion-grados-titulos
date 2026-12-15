@@ -369,6 +369,9 @@ class DefinicionProcedimiento:
     tipos_alerta: frozenset[str] = frozenset()
     tipos_notificacion: frozenset[str] = frozenset()
     efectos: tuple[EfectoInscrito, ...] = ()
+    # Requisitos cuya presentación no equivale a cumplimiento validado: código → nota que el
+    # detalle muestra junto al requisito (p. ej. Art. 73 f) y l) de titulación).
+    requisitos_por_validar: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if (self.maquina is None) == (not self.subprocesos):
@@ -488,6 +491,14 @@ class LectorHistorial(Protocol):
 
 class DirectorioUsuarios(Protocol):
     def nombres(self, usuario_ids: Sequence[UUID]) -> dict[UUID, str]: ...
+
+
+class ResponsablesRol(Protocol):
+    """Usuarios con un rol vigente en el ámbito de un expediente (FR-024)."""
+
+    def usuarios(
+        self, rol: str, facultad_id: object | None, escuela_id: object | None
+    ) -> frozenset[UUID]: ...
 
 
 class RepositorioExpedientes(Protocol):

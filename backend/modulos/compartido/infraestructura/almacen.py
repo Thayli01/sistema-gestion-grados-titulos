@@ -113,6 +113,7 @@ class AlmacenS3:
                 default_acl="private",
                 file_overwrite=False,
                 querystring_auth=True,
+                addressing_style=settings.S3_ESTILO_DIRECCION or None,
             )
             cliente = storage.connection.meta.client
         self._cliente = cliente

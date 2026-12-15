@@ -1,0 +1,11 @@
+"""Roles que usan las máquinas de titulación (valores de `identidad.dominio.permisos.Rol`)."""
+
+ESTUDIANTE = "ESTUDIANTE"
+MESA = "MESA_PARTES"
+DIRECTOR = "DIRECTOR_ESCUELA"
+COMISION = "COMISION_DICTAMINADORA"
+DECANO = "DECANO"
+PERSONAL = "PERSONAL_ADMINISTRATIVO"
+UNIDAD = "UNIDAD_CGT"
+ASESOR = "ASESOR"
+JURADO = "JURADO"

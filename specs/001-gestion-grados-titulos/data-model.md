@@ -489,20 +489,26 @@ en la misma transacción que la transición (§3, Decision; research R2).
 ```text
 BORRADOR ──(estudiante envía, requisitos completos)──▶ PENDIENTE_RECEPCION_FISICA
 PENDIENTE_RECEPCION_FISICA ──(MESA_PARTES registra recepción)──▶ EN_ESCUELA
-EN_ESCUELA ──(DIRECTOR deriva)──▶ EN_COMISION                     [plazo 5 d.h.; evento de inicio pendiente de confirmar, Art. 11]
-EN_COMISION ──(observa)──▶ OBSERVADO ──(estudiante subsana)──▶ EN_COMISION
-EN_COMISION ──🔒 dictamen──▶ DICTAMINADO
-DICTAMINADO ──(DIRECTOR eleva)──▶ EN_FACULTAD                     [plazo 7 d.h. desde dictamen]
-EN_FACULTAD ──🔒 acto administrativo──▶ EN_UNIDAD_CGT
+EN_ESCUELA ──(DIRECTOR deriva)──▶ EN_COMISION                     [Escuela: 5 d.h. para tramitar a la Comisión; evento de inicio pendiente, Art. 11]
+EN_COMISION ──(observa)──▶ OBSERVADO ──(estudiante subsana)──▶ EN_COMISION   [Comisión: 5 d.h. desde que recibe el expediente, Art. 11]
+EN_COMISION ──🔒 dictamen FAVORABLE──▶ DICTAMINADO
+DICTAMINADO ──(DIRECTOR tramita el dictamen al Decanato)──▶ EN_FACULTAD   [7 d.h. desde la recepción del dictamen, Art. 12]
+EN_FACULTAD ──🔒 aprobación en Consejo de Facultad (FAVORABLE)──▶ EN_UNIDAD_CGT   [la Facultad eleva a la Unidad]
 EN_UNIDAD_CGT ──(observa)──▶ OBSERVADO_UNIDAD ──(subsana)──▶ EN_UNIDAD_CGT
-EN_UNIDAD_CGT ──🔒 conformidad──▶ EN_CONSEJO_UNIVERSITARIO
+EN_UNIDAD_CGT ──🔒 revisión y propuesta al CU (FAVORABLE)──▶ EN_CONSEJO_UNIVERSITARIO
 EN_CONSEJO_UNIVERSITARIO ──🔒 acuerdo──▶ GRADO_CONFERIDO | DENEGADO
 ```
-**Evento de inicio del plazo de la Comisión (pendiente)**: FR-006b pone como ejemplo la recepción
-del expediente en la Escuela Profesional (Art. 11), y una versión anterior de esta sección contaba
-los 5 días hábiles desde la derivación a la Comisión. No se decide por suposición: se confirma con
-el texto del Art. 11 antes de definir la máquina de bachiller (T067). El núcleo admite cualquiera
-de los dos eventos (research R5).
+**Plazos del Art. 11–12 (decisión del 2026-12-13)**: el Art. 11 fija 5 días hábiles para que la
+Escuela tramite el expediente a la Comisión y 5 días hábiles para que la Comisión emita el dictamen
+**desde que recibe el expediente** (se cuenta desde la derivación); el Director tramita el dictamen
+al Decanato, previa aprobación en Consejo de Facultad. El Art. 12 fija 7 días hábiles desde la
+recepción del dictamen para que la Facultad eleve el expediente a la Unidad, para su revisión y
+propuesta al Consejo Universitario. **Pendiente**: desde qué evento se cuentan los 5 días de la
+Escuela (aspecto 17); esa etapa no calcula vencimiento.
+**Resultados desfavorables**: el dictamen, la aprobación de la Facultad y la propuesta de la
+Unidad solo hacen avanzar el expediente si son favorables. Uno desfavorable queda registrado con su
+documento y el estado no cambia: los Art. 11–12 no dicen qué sigue. La propuesta de la Unidad no
+otorga el grado; lo otorga o deniega el acuerdo del Consejo Universitario.
 
 ### 5.2 Procedimiento 2: título profesional mediante tesis (Art. 13–48 y 73–75)
 

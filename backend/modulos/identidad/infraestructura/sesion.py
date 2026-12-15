@@ -6,6 +6,7 @@ from uuid import UUID
 from django.contrib.auth import login, logout
 from django.http import HttpRequest
 
+from modulos.catalogos.infraestructura.modelos import EscuelaProfesional, Facultad
 from modulos.identidad.aplicacion.puertos import UsuarioSesion, Verificacion
 from modulos.identidad.dominio.permisos import Asignacion, Rol
 
@@ -86,3 +87,17 @@ class SesionDjango:
             self.request.session.pop(CLAVE_ROL_ACTIVO, None)
         else:
             self.request.session[CLAVE_ROL_ACTIVO] = str(asignacion_id)
+
+
+def nombres_de_ambito(
+    asignaciones: list[Asignacion],
+) -> tuple[dict[int, str], dict[int, str]]:
+    """Nombres de las facultades y escuelas de las asignaciones, para mostrar el ámbito."""
+    facultades = {a.facultad_id for a in asignaciones if a.facultad_id}
+    escuelas = {a.escuela_id for a in asignaciones if a.escuela_id}
+    return (
+        dict(Facultad.objects.filter(pk__in=facultades).values_list("id", "nombre"))
+        if facultades else {},
+        dict(EscuelaProfesional.objects.filter(pk__in=escuelas).values_list("id", "nombre"))
+        if escuelas else {},
+    )
