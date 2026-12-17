@@ -5,7 +5,7 @@ info:
   description: |
     Contrato de la API REST entre el frontend y el backend (Constitución, Principio I).
     Autenticación por sesión con cookie HttpOnly y token CSRF (research R3).
-    Todas las rutas, salvo /auth/login, /salud y /salud/proceso, exigen sesión. Cada acción se autoriza con el
+    Todas las rutas, salvo /auth/login, /salud, /salud/proceso y /interno/tareas/revisar-plazos, exigen sesión. Cada acción se autoriza con el
     rol activo de la sesión y el ámbito del expediente; un acceso denegado responde 403
     y queda en la auditoría.
     Errores: formato ProblemaValidacion (400) o Problema (401, 403, 404, 409, 503).
@@ -61,7 +61,9 @@ tags:
   - name: Administración
   - name: Auditoría
   - name: Operación
-    description: Comprobaciones de salud para el proxy, Docker Compose u otro orquestador (research R19)
+    description: |
+      Comprobaciones de salud para el proxy, Docker Compose u otro orquestador (research R19) y
+      tareas internas de operación.
 
 paths:
   /salud:
@@ -85,6 +87,20 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/EstadoPreparacion" }
+  /salud/proceso:
+    get:
+      tags: [Operación]
+      summary: Disponibilidad del proceso
+      description: |
+        Responde si el proceso de la aplicación atiende, sin consultar PostgreSQL ni Redis. No
+        exige sesión, no se audita y no devuelve información del servidor.
+      security: []
+      responses:
+        "200":
+          description: El proceso atiende
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EstadoProceso" }
   /interno/tareas/revisar-plazos:
     post:
       tags: [Operación]
@@ -113,20 +129,6 @@ paths:
                   alertas_registradas: { type: integer }
                   notificaciones_creadas: { type: integer }
         "404": { $ref: "#/components/responses/NoEncontrado" }
-  /salud/proceso:
-    get:
-      tags: [Operación]
-      summary: Disponibilidad del proceso
-      description: |
-        Responde si el proceso de la aplicación atiende, sin consultar PostgreSQL ni Redis. No
-        exige sesión, no se audita y no devuelve información del servidor.
-      security: []
-      responses:
-        "200":
-          description: El proceso atiende
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/EstadoProceso" }
   /auth/login:
     post:
       tags: [Autenticación]
@@ -1057,7 +1059,13 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ProblemaValidacion" }
         "403": { $ref: "#/components/responses/ProhibidoExpediente" }
-        "409": { $ref: "#/components/responses/TransicionNoPermitida" }
+        "409":
+          description: |
+            TRANSICION_NO_PERMITIDA (la calificación ya se cerró) o SUSTENTACION_NO_REALIZADA
+            (aún no llega la fecha y hora programadas, Art. 39–41)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problema" }
         "200": { description: Calificación registrada }
   /titulacion/sustentaciones/{id}/cerrar:
     post:
@@ -1080,7 +1088,10 @@ paths:
               schema: { $ref: "#/components/schemas/Sustentacion" }
           description: Cerrada
         "409":
-          description: Faltan calificaciones de algún miembro
+          description: |
+            CALIFICACIONES_INCOMPLETAS (faltan calificaciones de algún miembro),
+            SUSTENTACION_NO_REALIZADA (aún no llega la fecha y hora programadas, Art. 39–41) o
+            TRANSICION_NO_PERMITIDA (ya se cerró)
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problema" }
@@ -1861,6 +1872,11 @@ components:
           type: [string, "null"]
           enum: [DESAPROBADO, APROBADO, APROBADO_MENCION_HONROSA, APROBADO_EXCELENCIA, null]
         con_observaciones: { type: boolean }
+        calificacion_habilitada:
+          type: boolean
+          description: |
+            PROGRAMADA y ya llegó su fecha y hora según el reloj del servidor (Art. 39–41). Antes,
+            registrar o cerrar calificaciones responde 409 SUSTENTACION_NO_REALIZADA.
         advertencias: { type: array, items: { type: string } }
     Notificacion:
       type: object

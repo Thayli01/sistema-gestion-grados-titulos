@@ -3,14 +3,15 @@
 // se despliega con el botón «Menú»; contenido de la ruta.
 
 import { useState, type ChangeEvent } from "react";
-import { NavLink, Outlet, useNavigate } from "react-router";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
 
 import { ErrorApi } from "../api/cliente";
 import { describirAsignacion } from "../compartido/etiquetas";
 import { Alerta } from "../compartido/formulario/Campos";
 import { Icono } from "../compartido/Icono";
 import { ContadorNotificaciones } from "../modulos/notificaciones/Notificaciones";
-import { OPCIONES_MENU } from "./menu";
+import { opcionesDelRol } from "./menu";
+import { perfilDe, rutaPendiente } from "./perfiles";
 import { useSesion } from "./sesion";
 
 /** Iniciales del nombre (primer nombre y primer apellido) para el distintivo de la cabecera. */
@@ -25,9 +26,11 @@ export function DisenoBase() {
   const [error, setError] = useState<string | null>(null);
   const [menuAbierto, setMenuAbierto] = useState(false);
   const asignaciones = sesion?.asignaciones ?? [];
-  const opciones = OPCIONES_MENU.filter(
-    (opcion) => (opcion.accion === null || puede(opcion.accion)) && !(opcion.salvo && puede(opcion.salvo)),
-  );
+  const ubicacion = useLocation();
+  const rol = sesion?.rol_activo?.rol;
+  const opciones = opcionesDelRol(puede, rol);
+  // Accesos de trabajo del rol: la bandeja filtrada por los estados de sus etapas.
+  const pendientes = puede("CONSULTAR_EXPEDIENTE") ? (perfilDe(rol)?.pendientes ?? []) : [];
 
   async function alCambiarRol(evento: ChangeEvent<HTMLSelectElement>) {
     setError(null);
@@ -115,6 +118,27 @@ export function DisenoBase() {
               </li>
             ))}
           </ul>
+          {pendientes.length > 0 && (
+            <>
+              <p className="menu__titulo" id="menu-trabajo">
+                Mi trabajo
+              </p>
+              <ul aria-labelledby="menu-trabajo">
+                {pendientes.map((p) => {
+                  const ruta = rutaPendiente(p);
+                  const activa = `${ubicacion.pathname}${ubicacion.search}` === ruta;
+                  return (
+                    <li key={p.clave}>
+                      <Link to={ruta} aria-current={activa ? "page" : undefined} onClick={() => setMenuAbierto(false)}>
+                        <Icono nombre="flecha" />
+                        {p.nombre}
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          )}
         </nav>
         <main id="contenido" className="contenido" tabIndex={-1}>
           {error && <Alerta>{error}</Alerta>}

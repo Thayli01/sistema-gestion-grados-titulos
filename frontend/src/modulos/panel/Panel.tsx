@@ -3,11 +3,12 @@
 // de Mesa de Partes, usuarios del administrador), accesos rápidos a las secciones del menú que
 // el rol puede abrir y lo que puede hacer con este rol.
 
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 
 import { api, type ExpedienteResumen } from "../../api/cliente";
-import { OPCIONES_MENU } from "../../app/menu";
+import { opcionesDelRol } from "../../app/menu";
+import { perfilDe, rutaPendiente } from "../../app/perfiles";
 import { useSesion } from "../../app/sesion";
 import { EncabezadoPagina } from "../../compartido/EncabezadoPagina";
 import { describirAsignacion, NOMBRE_ACCION } from "../../compartido/etiquetas";
@@ -59,6 +60,15 @@ export function Panel() {
     queryFn: () => api.get<ExpedienteResumen[]>("/mesa-partes/pendientes"),
     enabled: verRecepcion,
   });
+  // Pendientes de las etapas del rol: una consulta por estado; el backend aplica el ámbito.
+  const perfil = perfilDe(sesion?.rol_activo?.rol);
+  const listaPendientes = verExpedientes ? (perfil?.pendientes ?? []) : [];
+  const pendientesEtapa = useQueries({
+    queries: listaPendientes.map((p) => ({
+      queryKey: ["panel", rolId, "pendiente", p.clave],
+      queryFn: () => api.get<Pagina>("/expedientes", { estado: p.estado, ...(p.procedimiento ? { procedimiento: p.procedimiento } : {}) }),
+    })),
+  });
   const usuarios = useQuery({
     queryKey: ["panel", rolId, "usuarios"],
     queryFn: () => api.get<Pagina>("/admin/usuarios"),
@@ -66,14 +76,34 @@ export function Panel() {
   });
 
   const enCurso = (bandeja.data?.resultados ?? []).filter((e) => !e.cerrado_en).length;
-  const accesos = OPCIONES_MENU.filter(
-    (o) => o.ruta !== "/" && (o.accion === null || puede(o.accion)) && !(o.salvo && puede(o.salvo)),
-  );
+  const accesos = opcionesDelRol(puede, sesion?.rol_activo?.rol).filter((o) => o.ruta !== "/");
   const nombre = sesion?.usuario?.nombre_completo ?? "";
 
   return (
     <>
       <EncabezadoPagina titulo="Panel principal" descripcion={`Bienvenido(a), ${nombre}. Trabaja como ${describirAsignacion(sesion?.rol_activo)}.`} />
+
+      {perfil && (
+        <section aria-labelledby="perfil-rol" className="seccion">
+          <h2 id="perfil-rol">{perfil.titulo}</h2>
+          <p>{perfil.descripcion}</p>
+          {perfil.aviso && <p className="campo__ayuda" role="note"><strong>Nota:</strong> {perfil.aviso}</p>}
+        </section>
+      )}
+
+      {listaPendientes.length > 0 && (
+        <section aria-labelledby="pendientes-etapa" className="seccion">
+          <h2 id="pendientes-etapa">Pendientes de su etapa</h2>
+          <ul className="resumen-cifras">
+            {listaPendientes.map((p, i) => {
+              const consulta = pendientesEtapa[i];
+              return (
+                <Cifra key={p.clave} nombre={p.nombre} valor={consulta?.data?.total} cargando={consulta?.isPending ?? true} error={consulta?.isError ?? false} ruta={rutaPendiente(p)} />
+              );
+            })}
+          </ul>
+        </section>
+      )}
 
       {(verExpedientes || verRecepcion || verUsuarios) && (
         <section aria-labelledby="resumen">

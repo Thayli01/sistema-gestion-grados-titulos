@@ -2,7 +2,7 @@
 // sesión, el rol activo y el permiso en cada solicitud.
 
 import type { ReactNode } from "react";
-import { Navigate, useLocation } from "react-router";
+import { Navigate } from "react-router";
 
 import type { Accion } from "../api/cliente";
 import { Alerta } from "../compartido/formulario/Campos";
@@ -19,7 +19,6 @@ export function Cargando() {
 /** Exige sesión y rol activo; sin rol activo lleva a elegirlo. */
 export function RutaProtegida({ children }: { children: ReactNode }) {
   const { sesion, cargando, error } = useSesion();
-  const ubicacion = useLocation();
   if (cargando) {
     return <Cargando />;
   }
@@ -31,7 +30,9 @@ export function RutaProtegida({ children }: { children: ReactNode }) {
     );
   }
   if (!sesion) {
-    return <Navigate to="/ingresar" replace state={{ desde: ubicacion.pathname }} />;
+    // Sin ruta de retorno: quien ingrese después (otro usuario o el mismo tras vencer la sesión)
+    // empieza en el panel de su rol activo y no hereda la navegación anterior.
+    return <Navigate to="/ingresar" replace />;
   }
   if (!sesion.rol_activo) {
     return <Navigate to="/seleccionar-rol" replace />;

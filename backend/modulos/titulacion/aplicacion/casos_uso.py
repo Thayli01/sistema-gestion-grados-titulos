@@ -530,7 +530,9 @@ class CalificarSustentacion(CasoSustentacion):
             miembro = self._miembro(actor, sustentacion.expediente_id)
             if sustentacion.estado != "PROGRAMADA":
                 raise TransicionNoPermitida("La calificación de esta sustentación ya se cerró.")
-            self.repo.guardar_calificacion(sustentacion_id, miembro.id, nota, self.ahora())
+            ahora = self.ahora()
+            cal.exigir_sustentacion_realizada(sustentacion.fecha_hora, ahora)
+            self.repo.guardar_calificacion(sustentacion_id, miembro.id, nota, ahora)
             self.auditar(
                 actor,
                 "CALIFICACION_REGISTRADA",
@@ -554,6 +556,8 @@ class CerrarCalificacion(CasoSustentacion):
                 raise AccesoDenegado("Solo el presidente del jurado cierra la calificación.")
             if sustentacion.estado != "PROGRAMADA":
                 raise TransicionNoPermitida("La calificación de esta sustentación ya se cerró.")
+            ahora = self.ahora()
+            cal.exigir_sustentacion_realizada(sustentacion.fecha_hora, ahora)
             vigentes = self.repo.miembros_vigentes(sustentacion.expediente_id)
             notas = self.repo.calificaciones(sustentacion_id)
             faltan = [m.nombre for m in vigentes if m.id not in notas]
@@ -572,7 +576,7 @@ class CerrarCalificacion(CasoSustentacion):
                 nota_final=final,
                 resultado=resultado,
                 con_observaciones=observaciones,
-                cerrada_en=self.ahora(),
+                cerrada_en=ahora,
             )
             subproceso = _sustentacion_subproceso(self.repo.subprocesos(sustentacion.expediente_id))
             self.aplicar_transicion(

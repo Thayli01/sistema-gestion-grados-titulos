@@ -9,7 +9,7 @@
 //   lanzan como `ErrorApi`. Ante un 401 o un 403 por rol activo revocado se avisa al oyente que
 //   registró la sesión, para volver a la pantalla que corresponda.
 
-import type { components } from "./esquema";
+import type { components, paths } from "./esquema";
 
 export type Esquemas = components["schemas"];
 export type Sesion = Esquemas["Sesion"];
@@ -20,6 +20,10 @@ export type UsuarioAdmin = Esquemas["UsuarioAdmin"];
 export type UsuarioNuevo = Esquemas["UsuarioNuevo"];
 export type AsignacionNueva = Esquemas["AsignacionNueva"];
 export type ExpedienteResumen = Esquemas["ExpedienteResumen"];
+/** Fila de la bandeja (GET /expedientes): ExpedienteResumen más `alerta_plazo`, que el contrato
+ * solo agrega en esta respuesta. */
+export type PaginaBandeja = paths["/expedientes"]["get"]["responses"][200]["content"]["application/json"];
+export type FilaBandeja = NonNullable<PaginaBandeja["resultados"]>[number];
 export type ExpedienteDetalle = Esquemas["ExpedienteDetalle"];
 export type Etapa = Esquemas["Etapa"];
 export type Documento = Esquemas["Documento"];

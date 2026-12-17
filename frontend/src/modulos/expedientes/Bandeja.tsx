@@ -4,6 +4,7 @@
 import { useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router";
 
+import { perfilDe } from "../../app/perfiles";
 import { useSesion } from "../../app/sesion";
 import { EncabezadoPagina } from "../../compartido/EncabezadoPagina";
 import { EstadoVacio } from "../../compartido/EstadoVacio";
@@ -24,6 +25,9 @@ export function Bandeja() {
   const vencidos = parametros.get("vencidos") === "1";
   const pagina = Math.max(1, Number(parametros.get("pagina") ?? "1") || 1);
   const [texto, setTexto] = useState(buscar);
+  const perfil = perfilDe(sesion?.rol_activo?.rol);
+  // Si los filtros coinciden con un pendiente de las etapas del rol, se nombra en el encabezado.
+  const pendiente = perfil?.pendientes.find((p) => p.estado === estado && (p.procedimiento ?? "") === procedimiento);
   const consulta = useExpedientes({ procedimiento, subproceso, estado, buscar, vencidos, pagina });
   const porVencer = (consulta.data?.resultados ?? []).filter((e) => e.alerta_plazo === "POR_VENCER" && !e.vencida).length;
   const total = consulta.data?.total ?? 0;
@@ -47,8 +51,8 @@ export function Bandeja() {
   return (
     <>
       <EncabezadoPagina
-        titulo="Bandeja de expedientes"
-        descripcion={`Expedientes de su ámbito como ${describirAsignacion(sesion?.rol_activo)}. Abra uno para ver sus etapas y las acciones que le corresponden.`}
+        titulo={perfil?.bandeja ?? "Bandeja de expedientes"}
+        descripcion={`Expedientes de su ámbito como ${describirAsignacion(sesion?.rol_activo)}. Abra uno para ver sus etapas y las acciones que le corresponden.${pendiente ? ` Mostrando: ${pendiente.nombre}.` : ""}`}
       />
       <form role="search" onSubmit={filtrar} className="tarjeta filtros">
         <div>

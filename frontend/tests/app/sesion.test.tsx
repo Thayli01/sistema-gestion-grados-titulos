@@ -45,9 +45,9 @@ describe("inicio de sesión", () => {
     escribir("DNI o correo", "90000001");
     escribir("Clave", "una-clave");
     fireEvent.click(screen.getByRole("button", { name: "Ingresar" }));
-    // Vuelve a la página que pidió.
-    expect(await screen.findByRole("heading", { name: "Usuarios y roles" })).toBeInTheDocument();
-    expect(enrutador.state.location.pathname).toBe("/administracion/usuarios");
+    // Cada inicio de sesión empieza en el panel del rol activo, no en la página pedida antes.
+    expect(await screen.findByRole("heading", { name: "Panel principal" })).toBeInTheDocument();
+    expect(enrutador.state.location.pathname).toBe("/");
     const login = solicitudes.find((s) => s.ruta === "/auth/login");
     expect(login?.cuerpo).toEqual({ usuario: "90000001", clave: "una-clave" });
     expect(login?.cabeceras["X-CSRFToken"]).toBe("token-de-prueba");

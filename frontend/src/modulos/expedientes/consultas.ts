@@ -2,11 +2,11 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { api, type Documento, type ExpedienteDetalle, type ExpedienteResumen, type Observacion } from "../../api/cliente";
+import { api, type Documento, type ExpedienteDetalle, type ExpedienteResumen, type FilaBandeja, type Observacion } from "../../api/cliente";
 
 export interface PaginaExpedientes {
   total?: number;
-  resultados?: ExpedienteResumen[];
+  resultados?: FilaBandeja[];
 }
 
 export interface FiltroBandeja {

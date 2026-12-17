@@ -2,11 +2,11 @@
 
 import { Link } from "react-router";
 
-import type { ExpedienteResumen } from "../api/cliente";
+import type { FilaBandeja } from "../api/cliente";
 import { EtiquetaEstado } from "./EtiquetaEstado";
 import { fechaHora } from "./formato";
 
-export function TablaBandeja({ expedientes, titulo }: { expedientes: ExpedienteResumen[]; titulo: string }) {
+export function TablaBandeja({ expedientes, titulo }: { expedientes: FilaBandeja[]; titulo: string }) {
   return (
     <div className="tabla-contenedor">
       <table className="tabla-apilable">

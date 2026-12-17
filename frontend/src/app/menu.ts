@@ -1,8 +1,9 @@
 // Opciones del menú. Cada una declara la acción que exige; se muestra solo si la sesión la trae
 // en `acciones` (las calcula el backend). Se agregan opciones a medida que existen pantallas.
 
-import type { Accion } from "../api/cliente";
+import type { Accion, Rol } from "../api/cliente";
 import type { NombreIcono } from "../compartido/Icono";
+import { perfilDe } from "./perfiles";
 
 export interface OpcionMenu {
   ruta: string;
@@ -23,3 +24,11 @@ export const OPCIONES_MENU: readonly OpcionMenu[] = [
   { ruta: "/administracion/tareas", texto: "Tareas programadas", icono: "calendario", accion: "ADMINISTRAR_CATALOGOS" },
   { ruta: "/administracion/auditoria", texto: "Auditoría", icono: "tramites", accion: "CONSULTAR_AUDITORIA" },
 ];
+
+/** Opciones visibles para el rol activo, con el nombre de la bandeja propio del rol. */
+export function opcionesDelRol(puede: (accion: Accion) => boolean, rol: Rol | null | undefined): OpcionMenu[] {
+  const perfil = perfilDe(rol);
+  return OPCIONES_MENU.filter((o) => (o.accion === null || puede(o.accion)) && !(o.salvo && puede(o.salvo))).map((o) =>
+    o.ruta === "/bandeja" && perfil ? { ...o, texto: perfil.bandeja } : o,
+  );
+}

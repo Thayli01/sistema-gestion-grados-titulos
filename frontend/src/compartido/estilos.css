@@ -308,6 +308,10 @@ a {
   color: var(--dorado-claro);
 }
 
+.menu ul + .menu__titulo {
+  margin-top: 1.5rem;
+}
+
 .menu ul {
   list-style: none;
   margin: 0;
@@ -1841,4 +1845,12 @@ input[type="radio"] {
   height: 1.1rem;
   margin: 0;
   flex-shrink: 0;
+}
+
+/* Agrupa campos para deshabilitarlos juntos sin cambiar el diseño del formulario. */
+fieldset.sin-borde {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
 }

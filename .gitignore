@@ -46,3 +46,15 @@ credenciales*.json
 
 # Configuración local de Claude Code
 .claude/settings.local.json
+
+# Artefactos generados que no forman parte de la entrega
+*.tsbuildinfo
+artifacts/
+*.webm
+*.mp4
+
+# Volcados y respaldos de bases de datos (pueden contener datos personales)
+*.sqlite3
+*.dump
+*.backup
+respaldos/

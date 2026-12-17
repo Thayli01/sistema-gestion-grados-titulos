@@ -75,6 +75,7 @@ APELLIDOS = {
     "90000022": ("Espinoza", "Bautista"),
     "90000023": ("León", "Valdivia"),
     "90000025": ("Silva", "Arango"),
+    "90000026": ("Valer", "Huaytalla"),
 }
 
 

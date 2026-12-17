@@ -46,7 +46,9 @@ def leer(modulo: str, **variables: str) -> dict[str, object]:
 
 def test_sin_pooler_ni_ssl_conserva_la_conexion_local() -> None:
     datos = leer("config.settings.produccion")
-    assert datos == {"usuario": "app_rol", "opciones": {}, "s3": "", "hsts": 0}
+    # connect_timeout acota la espera si PostgreSQL no responde (T173; 3 s por defecto).
+    assert datos == {"usuario": "app_rol", "opciones": {"connect_timeout": 3}, "s3": "",
+                     "hsts": 0}
 
 
 def test_pooler_agrega_el_proyecto_al_usuario_de_ambos_roles() -> None:
@@ -61,9 +63,14 @@ def test_pooler_agrega_el_proyecto_al_usuario_de_ambos_roles() -> None:
 def test_ssl_estilo_s3_y_hsts_se_leen_del_entorno() -> None:
     datos = leer("config.settings.produccion", POSTGRES_SSLMODE="require",
                  S3_ESTILO_DIRECCION="path", SECURE_HSTS_SECONDS="3600")
-    assert datos["opciones"] == {"sslmode": "require"}
+    assert datos["opciones"] == {"connect_timeout": 3, "sslmode": "require"}
     assert datos["s3"] == "path"
     assert datos["hsts"] == 3600
+
+
+def test_tiempo_maximo_de_conexion_se_lee_del_entorno() -> None:
+    datos = leer("config.settings.produccion", DB_CONNECT_TIMEOUT="5")
+    assert datos["opciones"] == {"connect_timeout": 5}
 
 
 def test_estilo_s3_invalido_impide_arrancar() -> None:

@@ -7,7 +7,12 @@ ENTORNO=desarrollo (research R15). Cada módulo agrega aquí sus rutas en su pro
 from django.conf import settings
 from django.urls import URLPattern, URLResolver, include, path
 
+from modulos.compartido.api import salud
+
 urlpatterns_api_v1: list[URLPattern | URLResolver] = [
+    # Comprobaciones de salud (T173; research R19): públicas, sin sesión ni auditoría.
+    path("salud", salud.SaludVista.as_view(), name="salud"),
+    path("salud/proceso", salud.SaludProcesoVista.as_view(), name="salud-proceso"),
     path("", include("modulos.identidad.api.urls")),
     path("", include("modulos.expedientes.api.urls")),
     path("", include("modulos.catalogos.api.urls")),

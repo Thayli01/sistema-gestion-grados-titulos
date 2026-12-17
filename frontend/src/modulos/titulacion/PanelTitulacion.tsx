@@ -483,6 +483,8 @@ function Calificar({ s, usuarioId }: { s: Sustentacion; usuarioId: string }) {
   const mia = s.calificaciones.find((c) => c.docente_id === usuarioId);
   if (!mia) return null;
   const esPresidente = mia.cargo === "PRESIDENTE";
+  // Lo decide el backend con el reloj del servidor; si se intenta antes, responde 409.
+  const habilitada = s.calificacion_habilitada;
 
   async function enviarNota(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault();
@@ -514,8 +516,15 @@ function Calificar({ s, usuarioId }: { s: Sustentacion; usuarioId: string }) {
   return (
     <div className="tarjeta">
       {error && <Alerta>{error}</Alerta>}
+      {!habilitada && (
+        <p className="campo__ayuda" role="note">
+          La calificación se habilita desde el {fechaHora(s.fecha_hora)} (hora de Lima), fecha y hora programadas de la sustentación: el jurado califica
+          después del acto público (Art. 39–41).
+        </p>
+      )}
       <form onSubmit={(e) => void enviarNota(e)} noValidate aria-labelledby={`${id}-t`}>
         <h3 id={`${id}-t`}>Su calificación (Art. 41)</h3>
+        <fieldset disabled={!habilitada} className="sin-borde">
         <div className="campo">
           <label htmlFor={`${id}-n`}>Nota de 0 a 20</label>
           <input id={`${id}-n`} name="nota" type="number" min={0} max={20} step={1} defaultValue={mia.nota ?? ""} />
@@ -523,6 +532,7 @@ function Calificar({ s, usuarioId }: { s: Sustentacion; usuarioId: string }) {
         <button type="submit" disabled={calificar.isPending}>
           {mia.registrada ? "Corregir nota" : "Registrar nota"}
         </button>
+        </fieldset>
       </form>
       {esPresidente && (
         <form onSubmit={(e) => void enviarCierre(e)} noValidate aria-labelledby={`${id}-c`}>
@@ -538,7 +548,7 @@ function Calificar({ s, usuarioId }: { s: Sustentacion; usuarioId: string }) {
             <input type="checkbox" name="obs" /> Aprobada con observaciones (15 días hábiles para subsanar, Art. 44)
           </label>
           <p>
-            <button type="submit" disabled={cerrar.isPending}>
+            <button type="submit" disabled={cerrar.isPending || !habilitada}>
               Cerrar calificación
             </button>
           </p>

@@ -27,7 +27,10 @@ docker compose run --rm --no-deps backend python manage.py cargar_demo   # datos
 ```
 
 Resultado esperado: `http://localhost:8080` muestra el inicio de sesión. `docker compose ps`
-muestra los siete servicios en estado `running`/`healthy`. Las migraciones nunca se ejecutan al
+muestra los siete servicios en estado `running`/`healthy`; el healthcheck de `backend` consulta
+`GET /api/v1/salud` (T173), así que una réplica sin acceso a PostgreSQL queda `unhealthy`.
+`curl -s http://localhost:8080/api/v1/salud` responde `{"estado":"LISTO"}` y
+`curl -s http://localhost:8080/api/v1/salud/proceso`, `{"estado":"ACTIVO"}`. Las migraciones nunca se ejecutan al
 arrancar un contenedor: tras cada actualización se repite `docker compose run --rm migrador`
 antes de `up`. En `.env` se completan dos claves de PostgreSQL distintas: `POSTGRES_PASSWORD`
 (propietario, solo la recibe `migrador`) y `POSTGRES_APP_PASSWORD` (rol de la aplicación, con el
@@ -172,5 +175,8 @@ Para simular el paso del tiempo, el entorno de desarrollo permite fijar la fecha
 - **Principio III**: un `UPDATE` o `DELETE` manual sobre la tabla de auditoría en PostgreSQL falla.
 - **Principio X**: `cargar_demo` no lee ningún archivo externo; todos sus datos son generados.
 - **Escalamiento** (Principios I y VII; R19): `curl -s http://localhost:8080/api/v1/salud` responde
-  `{"estado": "LISTO"}` sin sesión y sin datos del servidor; con varias réplicas, el sistema
-  sigue siendo un solo monolito (la misma imagen en todas).
+  `{"estado": "LISTO"}` sin sesión y sin datos del servidor (503 `NO_LISTO` si PostgreSQL no
+  responde; con Redis caído sigue en 200), y `GET /api/v1/salud/proceso` responde
+  `{"estado": "ACTIVO"}` sin consultar dependencias. Con varias réplicas, `docker compose ps
+  backend` las muestra todas `healthy` y el sistema sigue siendo un solo monolito (la misma
+  imagen en todas).

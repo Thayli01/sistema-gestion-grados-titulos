@@ -38,6 +38,8 @@ export interface Sustentacion {
   nota_final: number | null;
   resultado: string | null;
   con_observaciones: boolean;
+  /** PROGRAMADA y ya llegó la fecha y hora programadas según el reloj del servidor (Art. 39–41). */
+  calificacion_habilitada: boolean;
   calificaciones: CalificacionMiembro[];
   advertencias: string[];
 }

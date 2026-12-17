@@ -73,7 +73,7 @@ RECIBOS: dict[str, dict[str, Any]] = {
 }
 
 # Recibos de los tesistas de demostración (Art. 15 c, 24 c, 29 b, 73 b): REC-DEMO-<dni>-<sufijo>.
-for _dni in ("90000020", "90000021"):
+for _dni in ("90000020", "90000021", "90000026"):
     for _sufijo, _concepto, _monto in (
         ("PT", "PROYECTO_TESIS", 80.0),
         ("RT", "REVISION_TESIS", 80.0),
@@ -95,7 +95,10 @@ CONCEPTOS = frozenset(
 )
 
 # Tesistas de demostración (titulación por tesis): egresados con el grado de bachiller.
-for _dni, _codigo in (("90000020", "DEMO-0020"), ("90000021", "DEMO-0021")):
+# 90000026 (DEMO-0026): tesista DEMO independiente para recorrer la titulación completa.
+for _dni, _codigo in (
+    ("90000020", "DEMO-0020"), ("90000021", "DEMO-0021"), ("90000026", "DEMO-0026"),
+):
     ESTUDIANTES[_codigo] = {
         **ESTUDIANTES["DEMO-0001"],
         "codigo": _codigo,

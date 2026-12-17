@@ -23,7 +23,7 @@ from modulos.compartido.dominio.errores import (
     ReglaNegocioViolada,
     ServicioExternoNoDisponible,
 )
-from modulos.compartido.infraestructura.reloj import RelojSistema
+from modulos.compartido.infraestructura.fecha_fijada import obtener_reloj
 from modulos.expedientes.api.serializadores import documento
 from modulos.expedientes.api.vistas import actor, detalle, respuestas
 from modulos.expedientes.aplicacion.casos_uso import (
@@ -51,6 +51,7 @@ from ..infraestructura.repositorio import RepositorioTitulacionOrm
 from ..proyecto.dominio.maquina import NOMINACION
 from ..proyecto.dominio.reglas import puede_ser_asesor
 from ..proyecto.infraestructura.modelos import Jurado, ProyectoTesis
+from ..sustentacion.dominio import calificacion as cal
 
 
 def _repo() -> RepositorioTitulacionOrm:
@@ -84,7 +85,8 @@ def _sumar_dias_habiles(desde: datetime, dias: int) -> datetime:
 
 
 def _caso_sustentacion[C: cu.CasoSustentacion](clase: type[C]) -> C:
-    return clase(_repo(), RelojSistema().ahora, _auditar, _aplicar, _sumar_dias_habiles)
+    # Reloj fijable solo con ENTORNO=desarrollo (fijar_fecha); en otro entorno, la hora real.
+    return clase(_repo(), obtener_reloj().ahora, _auditar, _aplicar, _sumar_dias_habiles)
 
 
 def _exigir_consulta(request: Request, expediente_id: UUID) -> None:
@@ -112,6 +114,9 @@ def _sustentacion(
         "nota_final": s.nota_final,
         "resultado": s.resultado or None,
         "con_observaciones": s.con_observaciones,
+        # Con el reloj del servidor: la interfaz no decide con la hora del navegador.
+        "calificacion_habilitada": s.estado == "PROGRAMADA"
+        and cal.calificacion_habilitada(s.fecha_hora, obtener_reloj().ahora()),
         "calificaciones": [
             {
                 "miembro_id": str(m.id),
@@ -394,7 +399,7 @@ class TramiteTituloVista(APIView):
     @extend_schema(tags=["Titulación"], request=None, responses=respuestas(200, 403, 409, 503))
     def post(self, request: Request, id: UUID) -> Response:
         cu.IniciarTramiteTitulo(
-            _repo(), RegistroAcademicoHttp(), _adjuntar_dato, RelojSistema().ahora
+            _repo(), RegistroAcademicoHttp(), _adjuntar_dato, obtener_reloj().ahora
         ).ejecutar(actor(request), id)
         return detalle(request, id)
 

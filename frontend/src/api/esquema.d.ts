@@ -95,6 +95,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/interno/tareas/revisar-plazos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ejecutar revisar_plazos desde un programador externo (research R16, opción B)
+         * @description Solo para despliegues sin tareas programadas propias (demostración temporal): un
+         *     programador externo la llama cada hora. Ejecuta el mismo `revisar_plazos` del servicio
+         *     `programador`, con su bloqueo consultivo y su registro en EjecucionTarea. No usa sesión
+         *     ni CSRF: se autentica con la cabecera `X-Token-Tareas` (TAREAS_INTERNAS_TOKEN). Sin esa
+         *     variable, o con un token distinto, responde 404. No devuelve datos de expedientes.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    "X-Token-Tareas": string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            estado?: string;
+                            alertas_registradas?: number;
+                            notificaciones_creadas?: number;
+                        };
+                    };
+                };
+                404: components["responses"]["NoEncontrado"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/login": {
         parameters: {
             query?: never;
@@ -296,7 +346,15 @@ export interface paths {
                     content: {
                         "application/json": {
                             total?: number;
-                            resultados?: components["schemas"]["ExpedienteResumen"][];
+                            resultados?: (components["schemas"]["ExpedienteResumen"] & {
+                                /**
+                                 * @description Aditiva: alerta registrada por revisar_plazos para la etapa de la
+                                 *     fila (la misma que se notificó); VENCIDO prevalece. No cambia el
+                                 *     estado (FR-025).
+                                 * @enum {string|null}
+                                 */
+                                alerta_plazo?: "POR_VENCER" | "VENCIDO" | null;
+                            })[];
                         };
                     };
                 };
@@ -1976,7 +2034,18 @@ export interface paths {
                     };
                 };
                 403: components["responses"]["ProhibidoExpediente"];
-                409: components["responses"]["TransicionNoPermitida"];
+                /**
+                 * @description TRANSICION_NO_PERMITIDA (la calificación ya se cerró) o SUSTENTACION_NO_REALIZADA
+                 *     (aún no llega la fecha y hora programadas, Art. 39–41)
+                 */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Problema"];
+                    };
+                };
             };
         };
         post?: never;
@@ -2024,7 +2093,11 @@ export interface paths {
                     };
                 };
                 403: components["responses"]["ProhibidoExpediente"];
-                /** @description Faltan calificaciones de algún miembro */
+                /**
+                 * @description CALIFICACIONES_INCOMPLETAS (faltan calificaciones de algún miembro),
+                 *     SUSTENTACION_NO_REALIZADA (aún no llega la fecha y hora programadas, Art. 39–41) o
+                 *     TRANSICION_NO_PERMITIDA (ya se cerró)
+                 */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -2956,12 +3029,6 @@ export interface components {
             /** @description calculada: la etapa actual pasó su vencimiento; no cambia el estado (FR-025) */
             vencida?: boolean;
             /**
-             * @description Aditiva, solo en la bandeja: alerta registrada por revisar_plazos para la etapa de la
-             *     fila (la misma que se notificó). VENCIDO prevalece. No cambia el estado (FR-025).
-             * @enum {string|null}
-             */
-            alerta_plazo?: "POR_VENCER" | "VENCIDO" | null;
-            /**
              * Format: date-time
              * @description fecha de registro de la solicitud
              */
@@ -3219,6 +3286,11 @@ export interface components {
             /** @enum {string|null} */
             resultado?: "DESAPROBADO" | "APROBADO" | "APROBADO_MENCION_HONROSA" | "APROBADO_EXCELENCIA" | null;
             con_observaciones?: boolean;
+            /**
+             * @description PROGRAMADA y ya llegó su fecha y hora según el reloj del servidor (Art. 39–41). Antes,
+             *     registrar o cerrar calificaciones responde 409 SUSTENTACION_NO_REALIZADA.
+             */
+            calificacion_habilitada?: boolean;
             advertencias?: string[];
         };
         Notificacion: {

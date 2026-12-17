@@ -40,6 +40,9 @@ TESISTAS = (
     ("90000020", "Tania", "DEMO-0020"),
     ("90000021", "Tomás", "DEMO-0021"),
     ("90000025", "Elena", "DEMO-0022"),  # sin grado de bachiller en el registro académico
+    # Tesista DEMO independiente, con grado de bachiller y sin expedientes previos: para recorrer
+    # la titulación completa desde el registro del proyecto sin tocar los demás expedientes.
+    ("90000026", "Diana", "DEMO-0026"),
 )
 DOCENTES = (
     ("90000022", "Jorge", (Rol.JURADO,)),

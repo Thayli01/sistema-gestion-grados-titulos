@@ -145,6 +145,7 @@ describe("titulación por tesis", () => {
       nota_final: null,
       resultado: null,
       con_observaciones: false,
+      calificacion_habilitada: true,
       advertencias: [],
       calificaciones: [
         { miembro_id: "m-1", docente_id: "u-1", nombre: "Persona Ficticia Prueba", cargo: "PRESIDENTE", registrada: false, nota: null },
@@ -170,6 +171,70 @@ describe("titulación por tesis", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cerrar calificación" }));
     await waitFor(() => expect(solicitudes.some((s) => s.ruta.endsWith("/cerrar"))).toBe(true));
     expect(solicitudes.find((s) => s.ruta.endsWith("/cerrar"))?.cuerpo).toEqual({ con_observaciones: true });
+  });
+
+  it("antes de la fecha y hora programadas la calificación está deshabilitada (Art. 39–41)", async () => {
+    const sustentacion = {
+      id: "su-1",
+      intento: 1,
+      fecha_hora: "2027-01-04T15:00:00Z",
+      lugar: "Auditorio",
+      publicada_en: "2026-12-15T20:00:00Z",
+      estado: "PROGRAMADA",
+      nota_final: null,
+      resultado: null,
+      con_observaciones: false,
+      calificacion_habilitada: false,
+      advertencias: [],
+      calificaciones: [
+        { miembro_id: "m-1", docente_id: "u-1", nombre: "Persona Ficticia Prueba", cargo: "PRESIDENTE", registrada: false, nota: null },
+        { miembro_id: "m-2", docente_id: "doc-a", nombre: "Arturo Asesor", cargo: "MIEMBRO", registrada: false, nota: null },
+      ],
+    };
+    const { solicitudes } = servidorFalso({
+      "GET /auth/sesion": { cuerpo: SESION_JURADO },
+      "GET /expedientes/e-1": { cuerpo: detalleTesis({ tipo: "SUSTENTACION", estado: "SUSTENTACION_PROGRAMADA" }, { estado: "EN_SUSTENTACION" }) },
+      "GET /expedientes/e-1/historial": { cuerpo: [] },
+      "GET /titulacion/e-1/proyecto": { cuerpo: proyecto({ sustentaciones: [sustentacion] }) },
+    });
+    renderizar("/expedientes/e-1");
+    expect(await screen.findByText(/La calificación se habilita desde el .*4 ene\. 2027.*10:00/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Nota de 0 a 20")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Registrar nota" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Cerrar calificación" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Registrar nota" }));
+    expect(solicitudes.some((s) => s.metodo !== "GET")).toBe(false);
+  });
+
+  it("si el servidor responde SUSTENTACION_NO_REALIZADA, se muestra su mensaje", async () => {
+    const sustentacion = {
+      id: "su-1",
+      intento: 1,
+      fecha_hora: "2027-01-04T15:00:00Z",
+      lugar: "Auditorio",
+      publicada_en: null,
+      estado: "PROGRAMADA",
+      nota_final: null,
+      resultado: null,
+      con_observaciones: false,
+      calificacion_habilitada: true,
+      advertencias: [],
+      calificaciones: [{ miembro_id: "m-2", docente_id: "u-1", nombre: "Persona Ficticia Prueba", cargo: "MIEMBRO", registrada: false, nota: null }],
+    };
+    servidorFalso({
+      "GET /auth/sesion": { cuerpo: SESION_JURADO },
+      "GET /expedientes/e-1": { cuerpo: detalleTesis({ tipo: "SUSTENTACION", estado: "SUSTENTACION_PROGRAMADA" }, { estado: "EN_SUSTENTACION" }) },
+      "GET /expedientes/e-1/historial": { cuerpo: [] },
+      "GET /titulacion/e-1/proyecto": { cuerpo: proyecto({ sustentaciones: [sustentacion] }) },
+      "PUT /titulacion/sustentaciones/su-1/calificaciones": {
+        estado: 409,
+        cuerpo: { codigo: "SUSTENTACION_NO_REALIZADA", mensaje: "La calificación se registra después del acto de sustentación (Art. 39–41)." },
+      },
+    });
+    renderizar("/expedientes/e-1");
+    fireEvent.change(await screen.findByLabelText("Nota de 0 a 20"), { target: { value: "16" } });
+    fireEvent.click(screen.getByRole("button", { name: "Registrar nota" }));
+    expect(await screen.findByText(/después del acto de sustentación/)).toBeInTheDocument();
   });
 
   it("el titulando inicia su trámite de título para precargar los requisitos conocidos", async () => {

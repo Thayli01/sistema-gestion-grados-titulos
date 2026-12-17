@@ -129,7 +129,13 @@ DATABASES = {
         # modulos/compartido/infraestructura/verificaciones.py.
         "CONN_MAX_AGE": int(variable("DB_CONN_MAX_AGE", "60")),
         "CONN_HEALTH_CHECKS": True,
-        "OPTIONS": {"sslmode": POSTGRES_SSLMODE} if POSTGRES_SSLMODE else {},
+        "OPTIONS": {
+            # Segundos máximos para establecer la conexión (libpq `connect_timeout`). Sin él, si
+            # PostgreSQL no responde, cada solicitud ocupa un proceso de Gunicorn hasta
+            # GUNICORN_TIMEOUT y las comprobaciones de salud se acumulan (T173; research R19).
+            "connect_timeout": int(variable("DB_CONNECT_TIMEOUT", "3")),
+            **({"sslmode": POSTGRES_SSLMODE} if POSTGRES_SSLMODE else {}),
+        },
     }
 }
 

@@ -83,10 +83,12 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    # Preparación (T173; research R19): GET /api/v1/salud responde 200 LISTO solo si PostgreSQL
+    # responde. La sonda usa urllib.request de Python: la imagen no incluye curl ni wget.
     healthcheck:
-      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('localhost', 8000), 2)"]
+      test: ["CMD", "python", "-m", "modulos.compartido.infraestructura.sonda_salud"]
       interval: 10s
-      timeout: 3s
+      timeout: 4s
       retries: 5
       start_period: 15s
     restart: unless-stopped

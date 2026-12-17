@@ -7,6 +7,10 @@ dos rondas de observaciones (la tercera se rechaza), dictamen e inscripción; pr
 aprobación de la tesis; solicitud, programación, calificación (15, 16, 16 → 16, Art. 42–43) y
 acto resolutivo con la URL del repositorio; trámite de título de cada integrante con requisitos
 precargados hasta TITULO_CONFERIDO, y el expediente CONCLUIDO.
+
+La titulación usa un reloj controlado (`RelojFijable`, el mismo mecanismo de `fijar_fecha`): el
+jurado no califica ni cierra antes de la fecha programada (Art. 39–41, SUSTENTACION_NO_REALIZADA) y
+sí después.
 """
 
 import io
@@ -20,6 +24,7 @@ from rest_framework.test import APIClient
 from demo.datos_titulacion import crear_plazos_titulacion, crear_requisitos_titulacion
 from modulos.auditoria.infraestructura.modelos import RegistroAuditoria
 from modulos.catalogos.infraestructura.modelos import EscuelaProfesional, Facultad
+from modulos.compartido.infraestructura.reloj import RelojFijable
 from modulos.identidad.infraestructura.modelos import (
     AsignacionRol,
     Docente,
@@ -45,6 +50,8 @@ DOCENTES = {
     "contratado": ("60000013", "CONTRATADO", "AUXILIAR", 1),
 }
 CON_BACHILLER = {"T-0001", "T-0002"}
+# Hora fijada para la titulación; None = hora real (la lee RelojFijable en cada consulta).
+HORA_FIJADA: dict[str, datetime | None] = {"valor": None}
 
 
 class RegistroFalso:
@@ -76,6 +83,11 @@ def entorno(settings: Any, tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> No
         monkeypatch.setattr(f"{ruta}.PersonalDocenteHttp", PersonalFalso)
     monkeypatch.setattr("modulos.titulacion.api.vistas.RegistroAcademicoHttp", RegistroFalso)
     monkeypatch.setattr("modulos.titulacion.infraestructura.verificadores.PagosHttp", PagosFalso)
+    HORA_FIJADA["valor"] = None
+    monkeypatch.setattr(
+        "modulos.titulacion.api.vistas.obtener_reloj",
+        lambda: RelojFijable(lambda: HORA_FIJADA["valor"]),
+    )
 
 
 @pytest.fixture
@@ -300,14 +312,32 @@ def test_recorrido_completo_de_la_titulacion(p: dict[str, Usuario]) -> None:
     assert programada.status_code == 201, programada.content
     sid = programada.json()["id"]
     assert estado("SUSTENTACION") == "SUSTENTACION_PROGRAMADA"
+    assert programada.json()["calificacion_habilitada"] is False
     assert decano.post(f"/api/v1/titulacion/sustentaciones/{sid}/publicar").status_code == 200
 
+    # Art. 39–41: antes de la fecha y hora programadas no se califica ni se cierra.
+    antes = cliente(p["jurado2"], Rol.JURADO).put(
+        f"/api/v1/titulacion/sustentaciones/{sid}/calificaciones", {"nota": 16}, format="json")
+    assert antes.status_code == 409 and antes.json()["codigo"] == "SUSTENTACION_NO_REALIZADA"
+    assert "hora de Lima" in antes.json()["mensaje"]
+    cierre_antes = presidente.post(f"/api/v1/titulacion/sustentaciones/{sid}/cerrar", {},
+                                   format="json")
+    assert cierre_antes.status_code == 409
+    assert cierre_antes.json()["codigo"] == "SUSTENTACION_NO_REALIZADA"
+    HORA_FIJADA["valor"] = fecha - timedelta(minutes=1)
+    un_minuto_antes = cliente(p["jurado2"], Rol.JURADO).put(
+        f"/api/v1/titulacion/sustentaciones/{sid}/calificaciones", {"nota": 16}, format="json")
+    assert un_minuto_antes.json()["codigo"] == "SUSTENTACION_NO_REALIZADA"
+
+    # Concluido el acto (reloj controlado: dos horas después de la hora programada).
+    HORA_FIJADA["valor"] = fecha + timedelta(hours=2)
     notas = {"asesor": 15, "jurado1": 16, "jurado2": 16}
     for nombre, nota in notas.items():
         r = cliente(p[nombre], Rol.JURADO).put(
             f"/api/v1/titulacion/sustentaciones/{sid}/calificaciones", {"nota": nota},
             format="json")
         assert r.status_code == 200, r.content
+        assert r.json()["calificacion_habilitada"] is True
     no_presidente = cliente(p["jurado2"], Rol.JURADO).post(
         f"/api/v1/titulacion/sustentaciones/{sid}/cerrar", {}, format="json")
     assert no_presidente.status_code == 403
@@ -315,6 +345,8 @@ def test_recorrido_completo_de_la_titulacion(p: dict[str, Usuario]) -> None:
                               format="json")
     assert cerrada.status_code == 200, cerrada.content
     assert (cerrada.json()["nota_final"], cerrada.json()["resultado"]) == (16, "APROBADO")
+    assert cerrada.json()["calificacion_habilitada"] is False  # ya REALIZADA
+    HORA_FIJADA["valor"] = None
     assert estado("SUSTENTACION") == "APROBADO"
     decidir(decano, "APROBACION_SUSTENTACION",
             url_repositorio="https://repositorio.ejemplo.test/tesis/1")

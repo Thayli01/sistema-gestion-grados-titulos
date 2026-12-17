@@ -1,11 +1,15 @@
 """Reglas puras de titulación (T087–T091; FR-011, FR-013, FR-014, FR-018, FR-019)."""
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
 
-from modulos.compartido.dominio.errores import ReglaNegocioViolada, TransicionNoPermitida
+from modulos.compartido.dominio.errores import (
+    Conflicto,
+    ReglaNegocioViolada,
+    TransicionNoPermitida,
+)
 from modulos.titulacion.infraestructura.registro import definicion_titulacion
 from modulos.titulacion.proyecto.dominio.maquina import maquina_proyecto
 from modulos.titulacion.proyecto.dominio.reglas import (
@@ -110,3 +114,27 @@ def test_la_definicion_se_construye_con_sus_cuatro_subprocesos() -> None:
     sustentacion = definicion.subprocesos["SUSTENTACION"]
     # Las transiciones del resultado no se ofrecen a ningún rol como acción genérica.
     assert not [t for t in sustentacion.disponibles("SUSTENTACION_PROGRAMADA", "JURADO")]
+
+
+def test_calificacion_solo_desde_la_fecha_y_hora_programadas() -> None:
+    """Art. 39–41: el jurado califica después del acto público; antes, 409."""
+    programada = datetime(2027, 1, 4, 10, 0, tzinfo=cal.LIMA)
+    assert not cal.calificacion_habilitada(programada, programada - timedelta(seconds=1))
+    assert cal.calificacion_habilitada(programada, programada)
+    assert cal.calificacion_habilitada(programada, programada + timedelta(hours=2))
+    with pytest.raises(Conflicto) as error:
+        cal.exigir_sustentacion_realizada(programada, programada - timedelta(minutes=1))
+    assert error.value.codigo == "SUSTENTACION_NO_REALIZADA"
+    assert "04/01/2027 a las 10:00 (hora de Lima)" in str(error.value)
+    cal.exigir_sustentacion_realizada(programada, programada)
+
+
+def test_calificacion_compara_instantes_en_cualquier_zona_horaria() -> None:
+    """10:00 en Lima son las 15:00 UTC; el mensaje siempre muestra la hora de Lima."""
+    programada_utc = datetime(2027, 1, 4, 15, 0, tzinfo=UTC)
+    assert not cal.calificacion_habilitada(
+        programada_utc, datetime(2027, 1, 4, 9, 59, tzinfo=cal.LIMA)
+    )
+    assert cal.calificacion_habilitada(programada_utc, datetime(2027, 1, 4, 10, 0, tzinfo=cal.LIMA))
+    with pytest.raises(Conflicto, match="a las 10:00 \\(hora de Lima\\)"):
+        cal.exigir_sustentacion_realizada(programada_utc, datetime(2027, 1, 4, 14, 0, tzinfo=UTC))

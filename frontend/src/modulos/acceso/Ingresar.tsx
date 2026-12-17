@@ -3,7 +3,7 @@
 
 import { useState } from "react";
 import { useForm } from "react-hook-form";
-import { Navigate, useLocation } from "react-router";
+import { Navigate } from "react-router";
 import { z } from "zod";
 
 import { useSesion } from "../../app/sesion";
@@ -21,16 +21,14 @@ type Datos = z.infer<typeof esquema>;
 
 export function Ingresar() {
   const { sesion, iniciar } = useSesion();
-  const ubicacion = useLocation();
-  // Al iniciar sesión vuelve a la página que se pidió, si había una.
-  const destino = (ubicacion.state as { desde?: string } | null)?.desde ?? "/";
   const [error, setError] = useState<string | null>(null);
   const [claveVisible, setClaveVisible] = useState(false);
   const formulario = useForm<Datos>({ resolver: resolverZod(esquema), defaultValues: { usuario: "", clave: "" } });
   const { errors, isSubmitting } = formulario.formState;
 
   if (sesion) {
-    return <Navigate to={destino} replace />;
+    // Siempre al panel principal; con varios roles, la ruta protegida pide elegir uno primero.
+    return <Navigate to="/" replace />;
   }
 
   const enviar = formulario.handleSubmit(async (datos) => {

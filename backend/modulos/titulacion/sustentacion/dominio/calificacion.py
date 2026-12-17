@@ -5,13 +5,20 @@
   20 aprobado con excelencia.
 - Estado del subproceso: aprobado con observaciones (Art. 44) abre el plazo de subsanación; un
   segundo desaprobado exige un nuevo proyecto (Art. 45).
+- Oportunidad (Art. 39–41): el jurado delibera y califica en privado después del acto público, así
+  que no se registran ni se cierran calificaciones antes de la fecha y hora programadas. El sistema
+  no registra el fin del acto público: alcanzar la hora programada es la condición mínima, no la
+  prueba de que el acto terminó.
 """
 
 from collections.abc import Sequence
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
+from zoneinfo import ZoneInfo
 
-from modulos.compartido.dominio.errores import ReglaNegocioViolada
+from modulos.compartido.dominio.errores import Conflicto, ReglaNegocioViolada
+
+LIMA = ZoneInfo("America/Lima")
 
 NOTA_MINIMA, NOTA_MAXIMA = 0, 20
 INTENTOS_MAXIMOS = 2  # Art. 45
@@ -25,6 +32,22 @@ def validar_nota(nota: int) -> None:
             "La nota es un entero de 0 a 20.",
             codigo="DATOS_INVALIDOS",
             campos={"nota": ["Entero de 0 a 20."]},
+        )
+
+
+def calificacion_habilitada(fecha_hora: datetime, ahora: datetime) -> bool:
+    """Llegó la fecha y hora programadas de la sustentación (Art. 39–41)."""
+    return ahora >= fecha_hora
+
+
+def exigir_sustentacion_realizada(fecha_hora: datetime, ahora: datetime) -> None:
+    if not calificacion_habilitada(fecha_hora, ahora):
+        programada = fecha_hora.astimezone(LIMA)
+        raise Conflicto(
+            "La calificación se registra después del acto de sustentación (Art. 39–41). "
+            f"La sustentación está programada para el {programada:%d/%m/%Y} a las "
+            f"{programada:%H:%M} (hora de Lima).",
+            codigo="SUSTENTACION_NO_REALIZADA",
         )
 
 
